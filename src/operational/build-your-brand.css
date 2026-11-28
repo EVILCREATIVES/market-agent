@@ -65,6 +65,7 @@
 }
 .byb-question h2 { max-width: 24ch; font-size: clamp(30px, 4.5vw, 54px); letter-spacing: -.055em; }
 .byb-question p, .byb-chapter-header p, .byb-admin > p { color: var(--byb-muted); }
+.byb-question .byb-question-count { margin-bottom: 10px; font-size: 13px; font-weight: 650; }
 .byb-question textarea {
   display: block; width: 100%; box-sizing: border-box; margin: 20px 0 14px; padding: 12px 14px;
   border: 1px solid var(--byb-line); border-radius: 8px; background: #fff; color: var(--byb-text); resize: vertical;

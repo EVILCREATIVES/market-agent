@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import sections from "../src/operational/brand-builder-sections.json" with { type: "json" };
 import relationships from "../src/operational/brand-relationships.json" with { type: "json" };
-import { brandChaptersAfterEdit, emptyBrandBuild, isBrandMethodOwner, normalizeBrandFoundation, normalizeBrandSystem, normalizeBrandTheme, normalizeGuidedDraft, nextBrandQuestion } from "../server/brand-builder.mjs";
+import { brandChaptersAfterEdit, emptyBrandBuild, isBrandMethodOwner, normalizeBrandFoundation, normalizeBrandSystem, normalizeBrandTheme, normalizeGuidedDraft, currentBrandGuide, answerBrandQuestion } from "../server/brand-builder.mjs";
 import { approvedBrandInstructions, projectBrandProjection, relevantBrandLessons, repeatedBrandFeedback } from "../server/brand-canon.mjs";
 import { readBrandBuilderSources } from "../server/agent.mjs";
 
@@ -100,17 +100,62 @@ test("one creator-led draft uses the derived square with no purchase action", ()
   assert.throws(() => normalizeGuidedDraft({ ...input, direction: { ...direction, proof: "" } }, "", []), { statusCode: 502 });
 });
 
-test("the guide asks one open question and skips topics it already covered", () => {
-  const answers = [{ topic: "project", question: "What are you working on?", answer: "An app for people who grow food." }];
-  const followUp = { topic: "origin", question: "What made you want to build this app?" };
-  assert.deepEqual(nextBrandQuestion(followUp, answers, 0), { status: "question", ...followUp });
-  for (const question of ["Would you choose an app or a service?", "What is it? Who uses it?", "Do you want to try it?", "What are you working on?"]) {
-    assert.equal(nextBrandQuestion({ ...followUp, question }, answers, 0).question, "What made you start this?");
+test("a new interview asks all eight questions in order before generating a draft", () => {
+  const expected = [
+    "What is it, and what does someone actually do with it?",
+    "Who is it for? Describe one real person.",
+    "What does that person use or do today instead?",
+    "Why would they switch?",
+    "What made you start this?",
+    "What would you refuse to do, even if it helped growth?",
+    "What should it never be mistaken for?",
+    "What's one small detail you care about getting right?",
+  ];
+  const data = emptyBrandBuild();
+  data.draft.brief = "A previous project description should not cause the guide to skip the opening.";
+  let guide = currentBrandGuide(data);
+  assert.throws(() => answerBrandQuestion(guide, expected[1], "A stale answer"), { statusCode: 409 });
+  assert.throws(() => answerBrandQuestion(guide, expected[0], " "), { statusCode: 422 });
+  for (const [index, question] of expected.entries()) {
+    assert.equal(guide.status, "question");
+    assert.equal(guide.question, question);
+    guide = answerBrandQuestion(guide, question, `Answer ${index + 1}`);
+    guide = currentBrandGuide({ ...data, guide: JSON.parse(JSON.stringify(guide)) });
   }
-  const answered = [...answers, { ...followUp, answer: "I kept forgetting what I planted." }];
-  assert.equal(nextBrandQuestion(followUp, answered, 0).topic, "care");
-  assert.equal(nextBrandQuestion({ topic: "ready", question: "" }, answered, 0).status, "ready");
-  assert.equal(nextBrandQuestion(followUp, [...answered, ...answers, ...answers], 0).status, "ready");
+  assert.equal(guide.status, "ready");
+  assert.deepEqual(guide.answers.map(({ question }) => question), expected);
+  assert.throws(() => answerBrandQuestion(guide, expected[7], "An extra answer"), { statusCode: 409 });
+});
+
+test("an unfinished old interview starts the new questions with earlier answers as background", () => {
+  const data = emptyBrandBuild();
+  data.guide = {
+    status: "ready", startIndex: 0, answers: [
+      { topic: "project", question: "What are you working on?", answer: "An app for people who grow food." },
+    ],
+  };
+  const guide = currentBrandGuide(data);
+  assert.equal(guide.topic, "project");
+  assert.equal(guide.status, "question");
+  assert.equal(guide.answers.length, 0);
+  assert.match(guide.background, /An app for people who grow food/);
+  const building = { ...data.guide, status: "building" };
+  assert.equal(currentBrandGuide({ ...data, guide: building }), building);
+});
+
+test("revision asks for one change and keeps answers from the original interview", () => {
+  const data = emptyBrandBuild();
+  const original = currentBrandGuide(data);
+  const answered = answerBrandQuestion(original, original.question, "A planting calendar.");
+  const question = "What would you like to change about your brand?";
+  const revision = currentBrandGuide({ ...data, guide: {
+    status: "question", topic: "change", question, answers: answered.answers, startIndex: 1,
+  } });
+  const ready = answerBrandQuestion(revision, question, "Emphasize planning for beginners.");
+  assert.equal(ready.status, "ready");
+  assert.equal(ready.answers[0].answer, "A planting calendar.");
+  assert.equal(ready.answers[1].answer, "Emphasize planning for beginners.");
+  assert.equal(currentBrandGuide({ ...data, guide: null, approved: { version: 1 } }), null);
 });
 
 test("the starting foundation reads project evidence without independent market research", async (t) => {

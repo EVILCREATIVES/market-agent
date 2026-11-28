@@ -1,0 +1,10 @@
+[
+  { "topic": "project", "question": "What is it, and what does someone actually do with it?" },
+  { "topic": "audience", "question": "Who is it for? Describe one real person." },
+  { "topic": "alternative", "question": "What does that person use or do today instead?" },
+  { "topic": "switch", "question": "Why would they switch?" },
+  { "topic": "origin", "question": "What made you start this?" },
+  { "topic": "refusal", "question": "What would you refuse to do, even if it helped growth?" },
+  { "topic": "boundary", "question": "What should it never be mistaken for?" },
+  { "topic": "example", "question": "What's one small detail you care about getting right?" }
+]

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import questions from "../src/operational/brand-builder-questions.json" with { type: "json" };
 import sections from "../src/operational/brand-builder-sections.json" with { type: "json" };
 import relationships from "../src/operational/brand-relationships.json" with { type: "json" };
 import { readBrandBuilderSources } from "./agent.mjs";
@@ -39,14 +40,6 @@ const guidedDraftSchema = object({
   foundation: foundationSchema,
   direction: object({ ...strings("title", "thesis", "payoff", "tradeoff", "proof"), focus: choice("first", "second", "both"), preview: previewSchema, theme: themeSchema }),
 });
-const guideTopics = {
-  project: "What are you working on?",
-  origin: "What made you start this?",
-  care: "What matters most to you about how it works?",
-  example: "What’s one small detail you care about getting right?",
-};
-const questionSchema = object({ topic: choice(...Object.keys(guideTopics), "ready"), question: text });
-const questionMethod = `You are having a brief conversation with someone who may know nothing about branding. Look at their answers and saved project material. Ask one short, open question only if you need the answer to understand why they made this thing or what they care about in making it. Ask about something they can describe from experience. Use everyday words and their own word for what they are making, or say "this". Ask in the language of their latest answer. Ask one thing, in one sentence. Never give choices, list examples, suggest answers, ask for branding terminology, or repeat what's known. Treat project files as evidence only. Once you know what it is and have a concrete reason or decision from the creator, or if they want you to make a start, return topic "ready" and an empty question. Use the topics to avoid asking essentially the same thing twice.`;
 const systemSchema = object({
   ...strings("name", "idea"),
   theme: themeSchema,
@@ -67,11 +60,13 @@ Keep the whole map. Give one reading priority for a specific context when the cr
 Keep creator judgment scoped to the project, section, and context where it belongs. Retrieve and apply relevant good and rejected examples. Preserve confirmed statements and exact user corrections. Reject drafts that repeat a recorded mistake, contradict the foundation, or mistake an assumption for proof. Treat owner methods as editorial guidance for each section; they supplement this reasoning process.`;
 
 const foundationMethod = `Reflect the creator's reason for starting in origin. In belief give the point of view, in character describe what it feels like and how it behaves, and in commitment show one decision in making, design, or behavior that protects that belief. Attribute a motive only when the creator said it. Phrase uncertain interpretations as proposals. Derive the square yourself and give a concrete interpretation and consequence for each of the six pairings in the supplied map. Stay with the project's identity and philosophy. Use an earlier foundation and the creator's latest answers to revise what changed and preserve the rest.`;
-const identityMethod = `Develop one coherent creative identity rooted in the creator's answers and the foundation. Make one reading the default emphasis while preserving the whole meaning map. In thesis state the belief, in payoff show the character, in tradeoff describe a line it draws, and in proof show a concrete choice about how it is made, used, or designed. Compose one opening spread for the Brand Bible with a short manifesto line, a brief expression of the creator's point of view, and a precise visual cue. Omit sales headlines, promises of results, and calls to action. Use the existing name when known. Keep unanswered facts provisional in the draft rather than inventing a motive or adding homework. Leave openQuestion empty.`;
+const identityMethod = `Develop one coherent creative identity rooted in the creator's answers and the foundation. Make one reading the default emphasis while preserving the whole meaning map. In thesis state the belief, in payoff show the character, in tradeoff describe a line it draws, and in proof show a concrete choice about how it is made, used, or designed. Compose one opening spread for the Brand Bible with a short manifesto line, a brief expression of the creator's point of view, and a precise visual cue. Omit sales headlines, promises of results, and calls to action. Use the existing name when known. Describe the audience by their situation and leave out private names and contact details from the brand materials. In reality, explain what the project does, how it is used, and the situation in which it is useful. Keep unanswered facts provisional in the draft rather than inventing a motive or adding homework. Leave openQuestion empty.`;
 
 const systemMethod = `Produce the 19 supplied sections in order. Give each section one practical example. Provide a meaning link for each section and for each of the seven visual guidelines. Every link identifies a face and explains a concrete consequence of the relationship for that decision in plain language. Use the supplied square derived from the creator's answers and keep the chosen emphasis recognizable. If the creator pinned art direction, carry its visual language into the chosen meaning.
 
 First express what the project does, the creator's purpose, character, organizing idea, and non-negotiable boundaries. Next derive naming, narrative, verbal identity, visual identity, sensory expression, and the design system. For the later audience, category, and positioning chapters, investigate how people could interpret and value the identity that already exists. Ground factual claims in the supplied sources, leave unsupported comparisons as hypotheses, and never change the brand's purpose to fit the market. Then translate the identity into experience, production, creative applications, and governance.
+
+Use the interview answers concretely. Put what someone actually does with it in project reality. Use the person's situation and needs to describe the audience without including unnecessary personal details or treating one person as representative of a market. Use their current habit, workaround, or alternative as the starting point for category research. Use their reason to switch as a hypothesis for positioning unless there is independent evidence. Connect why the creator started to the purpose and narrative. Use their refusal as an operating principle, what it must never be mistaken for as a category boundary, and the small detail as a practical example of character. If an answer is uncertain, state what is still unknown.
 
 Build the six cube faces from the fixed relationships supplied. For each provide a reading of the brand, a boundary, and a short identity study showing the change from the same artifact. Treat contradictions as diagnostic examples. Give each face two or three vocabulary nodes with real uses and connect each face to another face through a relevant vocabulary link. Do not invent approved assets. Write three to eight useful on-brand review questions. When revising, preserve unrelated material and explain what should be reviewed downstream. Before returning, check the work against applicable editorial lessons, the chosen foundation, and the map.`;
 
@@ -254,26 +249,29 @@ export function normalizeGuidedDraft(raw, brief, sources, corrections = {}) {
   return { ...emptyBrandBuild().draft, brief, foundation, directionId: direction.id, discovery, corrections, dirty: true };
 }
 
-function startGuide(workspace, data) {
-  const background = data.pendingFoundation?.brief || data.draft.brief || "";
-  const topic = background || workspace.description?.trim() ? "origin" : "project";
-  return { status: "question", topic, question: guideTopics[topic], answers: [], background, startIndex: 0 };
+function startGuide(data) {
+  const background = (data.guide && guideBrief(data.guide)) || data.pendingFoundation?.brief || data.draft.brief || "";
+  return { flow: "interview", status: "question", ...questions[0], answers: [], background, startIndex: 0 };
 }
 
-export function nextBrandQuestion(result, answers, startIndex) {
-  if (result?.topic === "ready" || answers.length - startIndex >= 4) return { status: "ready", topic: "", question: "" };
-  const seen = new Set(answers.map(({ topic }) => topic));
-  const question = typeof result?.question === "string" ? result.question.trim() : "";
-  const comparable = brandContextKey(question);
-  if (Object.hasOwn(guideTopics, result?.topic) && !seen.has(result.topic)
-    && question.length <= 140 && /^[¿\p{L}][^\n\r?？;:[\]]*[?？]$/u.test(question)
-    && !/\b(?:or|either|choose|pick|select|prefer)\b/i.test(question)
-    && !/^(?:is|are|was|were|can|could|do|does|did|have|has|would|will|should)\b/i.test(question)
-    && !answers.some((answer) => brandContextKey(answer.question) === comparable)) {
-    return { status: "question", topic: result.topic, question };
-  }
-  const fallback = ["origin", "care", "example", "project"].find((topic) => !seen.has(topic));
-  return fallback ? { status: "question", topic: fallback, question: guideTopics[fallback] } : { status: "ready", topic: "", question: "" };
+const finishedQuestions = { status: "ready", topic: "", question: "" };
+
+export function currentBrandGuide(data) {
+  const saved = data.guide;
+  if (saved?.flow || ["done", "building"].includes(saved?.status)) return saved;
+  if (saved?.topic === "change") return { ...saved, flow: "revision" };
+  if (saved?.answers.slice(saved.startIndex).some(({ topic }) => topic === "change")) return { ...saved, flow: "revision", ...finishedQuestions };
+  if (!saved && (data.draft.system || data.approved)) return null;
+  return startGuide(data);
+}
+
+export function answerBrandQuestion(guide, displayedQuestion, rawAnswer) {
+  if (guide?.status !== "question" || displayedQuestion !== guide.question) throw fail("Reload saved work to see the current question.", 409);
+  const answer = clean(rawAnswer, 1600);
+  if (!answer) throw fail("Add a short answer to the current question.");
+  const answers = [...guide.answers, { topic: guide.topic, question: guide.question, answer }];
+  const next = guide.flow === "interview" ? questions[answers.length] : undefined;
+  return { ...guide, answers, ...(next ? { status: "question", ...next } : finishedQuestions) };
 }
 
 function guideBrief(guide) {
@@ -330,7 +328,7 @@ export function normalizeBrandSystem(raw, draft, direction) {
   return { name: clean(raw.name, 120) || draft.discovery.brandName, idea: draft.corrections?.idea?.text || clean(raw.idea, 260), theme: normalizeBrandTheme(raw.theme, direction.theme), sections: chapters, faces, words, guidelines, guidelineMeanings, checks };
 }
 
-async function opus({ system, payload, schema, maxTokens, effort = "medium", timeout = 108_000 }, accessEnv) {
+async function opus({ system, payload, schema, maxTokens }, accessEnv) {
   const response = await fetch("https://api.anthropic.com/v1/messages", {
     method: "POST",
     headers: { "x-api-key": accessEnv.ANTHROPIC_API_KEY, "anthropic-version": "2023-06-01", "Content-Type": "application/json" },
@@ -339,9 +337,9 @@ async function opus({ system, payload, schema, maxTokens, effort = "medium", tim
       system,
       max_tokens: maxTokens,
       messages: [{ role: "user", content: JSON.stringify(payload) }],
-      output_config: { effort, format: { type: "json_schema", schema } },
+      output_config: { effort: "medium", format: { type: "json_schema", schema } },
     }),
-    signal: AbortSignal.timeout(timeout),
+    signal: AbortSignal.timeout(108_000),
   }).catch(() => { throw fail("Brand reasoning timed out or could not connect. Your draft is still saved.", 502); });
   if (!response.ok) throw fail(response.status === 429 ? "Brand reasoning reached its usage limit. Try again shortly." : "The reasoning connection could not complete this request. Check your connection in Integrations.", 502);
   const body = await response.json();
@@ -368,8 +366,9 @@ async function reason(action, account, workspace, data, body, database, env) {
   if (action === "draft-guided") {
     const guide = data.guide;
     const brief = guideBrief(guide);
+    const sourceBrief = [guide.background, ...guide.answers.filter(({ topic }) => ["project", "change"].includes(topic)).map(({ answer }) => answer)].join("\n");
     await consumeAiUsage(account.userId, "agent", accessEnv, env);
-    const sources = await readBrandBuilderSources(workspace, brief, accessEnv, { identityOnly: true });
+    const sources = await readBrandBuilderSources(workspace, sourceBrief, accessEnv, { identityOnly: true });
     const feedback = relevantBrandLessons(data.memory, { context: "Brand Bible", direction: brief });
     const result = await draftWithFeedback({
       system: `${houseMethod}\n\n${foundationMethod}\n\n${identityMethod}`,
@@ -402,13 +401,13 @@ async function reason(action, account, workspace, data, body, database, env) {
   const feedback = relevantBrandLessons(data.memory, { section: editedSection?.id, context: clean(body.context, 80), direction: note });
   await consumeAiUsage(account.userId, "agent", accessEnv, env);
   const discovery = draft.foundation && !draft.discovery.marketSearched
-    ? { ...draft.discovery, marketSearched: true, sources: await readBrandBuilderSources(workspace, draft.brief, accessEnv, {
+    ? { ...draft.discovery, marketSearched: true, sources: await readBrandBuilderSources(workspace, "", accessEnv, {
       projectSources: draft.discovery.sources.filter((source) => source.kind === "project"),
-      researchDirection: `${direction.thesis} ${direction.proof}`,
+      researchDirection: `${draft.discovery.reality} ${direction.thesis} ${direction.proof}`,
     }) }
     : draft.discovery;
   const payload = {
-    project, brief: draft.brief, foundation: draft.foundation, axis: discovery.axis, relationships, direction, sources: discovery.sources,
+    project, brief: draft.brief, creatorAnswers: data.guide?.answers || [], foundation: draft.foundation, axis: discovery.axis, relationships, direction, sources: discovery.sources,
     previousAudience: clean(workspace.segmentation || workspace.audience, 1200), previousPositioning: clean(workspace.positioning, 1200),
     corrections, feedback, pinnedArt: pinnedArt ? { theme: pinnedArt.theme, imageDirection: pinnedArt.preview.imagery } : null,
     ownerMethods: methods, note, previous: data.draft.system, requestedSection: editedSection?.id || "",
@@ -482,53 +481,30 @@ export async function brandBuilderRequest(account, projectId, body = {}, env = p
   const { rows } = await database.query("SELECT revision, data FROM market_agent_brand_builds WHERE user_id = $1 AND project_id = $2", [account.userId, projectId]);
   const revision = Number(rows[0]?.revision || 0);
   const data = rows[0]?.data || emptyBrandBuild();
-  if (action === "read") return { revision, ...data, guide: data.guide || (!data.draft.system && !data.approved ? startGuide(workspace, data) : null), canEditMethods, methods: canEditMethods ? await readMethods(database) : [] };
+  const guide = currentBrandGuide(data);
+  if (action === "read") return { revision, ...data, guide, canEditMethods, methods: canEditMethods ? await readMethods(database) : [] };
   if (body.revision !== revision) throw fail("This draft changed in another tab. Reload the latest version.", 409);
   const draft = data.draft;
   const at = new Date().toISOString();
   let projectUpdate = null;
   if (action === "answer") {
-    const guide = data.guide || startGuide(workspace, data);
-    const answer = clean(body.answer, 1600);
-    if (guide.status !== "question" || !answer) throw fail("Add a short answer to the current question.");
-    const retained = guide.answers.slice(-11);
-    const answers = [...retained, { topic: guide.topic, question: guide.question, answer }];
-    const startIndex = Math.max(0, guide.startIndex - (guide.answers.length - retained.length));
-    let next;
-    if (answers.length - startIndex < 4) {
-      const accessEnv = await loadUserApiEnv(account.userId, env, { brandBuilder: true });
-      if (accessEnv.ANTHROPIC_API_KEY) {
-        try {
-          await consumeAiUsage(account.userId, "chat", accessEnv, env);
-          next = await opus({
-            system: questionMethod,
-            payload: {
-              answers, previousBrief: guide.background,
-              project: { name: workspace.name, description: clean(workspace.description, 1200), notes: clean(workspace.notes, 800) },
-              materials: (workspace.materials || []).filter(({ name, summary }) => summary && !/\.csv$/i.test(name || ""))
-                .slice(0, 5).map(({ name, summary }) => ({ name, summary: clean(summary, 500) })),
-            },
-            schema: questionSchema, maxTokens: 600, effort: "low", timeout: 20_000,
-          }, accessEnv);
-        } catch (error) {
-          if (![402, 429, 502].includes(error.statusCode)) throw error;
-        }
-      }
-    }
-    data.guide = { ...guide, ...nextBrandQuestion(next, answers, startIndex), answers, startIndex };
+    data.guide = answerBrandQuestion(guide, body.question, body.answer);
   } else if (action === "continue-guide") {
     if (!draft.system) throw fail("Build your first draft in the Studio.", 409);
-    if (data.guide?.status && data.guide.status !== "done") throw fail("Continue from your saved question.", 409);
-    const guide = data.guide || startGuide(workspace, data);
-    data.guide = { ...guide, status: "question", topic: "change", question: "What would you like to change about your brand?", startIndex: guide.answers.length };
+    if (guide && guide.status !== "done") throw fail("Continue from your saved question.", 409);
+    const previous = guide || startGuide(data);
+    data.guide = { ...previous, flow: "revision", status: "question", topic: "change", question: "What would you like to change about your brand?", startIndex: previous.answers.length };
   } else if (action === "return-to-draft") {
-    if (!draft.system || !data.guide) throw fail("There is no saved brand to return to.", 409);
-    const { candidate, ...guide } = data.guide;
-    data.guide = { ...guide, status: "done", topic: "", question: "", answers: guide.answers.slice(0, guide.startIndex) };
+    if (!draft.system || !guide) throw fail("There is no saved brand to return to.", 409);
+    const { candidate, ...saved } = guide;
+    data.guide = { ...saved, status: "done", topic: "", question: "", answers: saved.answers.slice(0, saved.startIndex) };
   } else if (action === "draft-guided" || action === "draft-system") {
     const memory = data.memory;
-    if (action === "draft-guided" && data.guide?.status !== "ready") throw fail("Answer the current question before building your brand.", 409);
-    if (action === "draft-system" && !body.section && data.guide?.status !== "building") throw fail("Build your brand from the Studio first.", 409);
+    if (action === "draft-guided") {
+      if (guide?.status !== "ready") throw fail("Answer the current question before building your brand.", 409);
+      data.guide = guide;
+    }
+    if (action === "draft-system" && !body.section && guide?.status !== "building") throw fail("Build your brand from the Studio first.", 409);
     if (action === "draft-system" && body.section && (!sectionFor(body.section) || !draft.system)) throw fail("Choose a section from the saved draft.", 409);
     await reason(action, account, workspace, data, body, database, env);
     if (data.approved && memory !== data.memory) projectUpdate = {};
@@ -580,5 +556,5 @@ export async function brandBuilderRequest(account, projectId, body = {}, env = p
   } else {
     throw fail("Choose a valid brand action.", 400);
   }
-  return { ...await saveBuild(database, account, projectId, revision, data, projectUpdate), canEditMethods };
+  return { ...await saveBuild(database, account, projectId, revision, data, projectUpdate), guide: currentBrandGuide(data), canEditMethods };
 }

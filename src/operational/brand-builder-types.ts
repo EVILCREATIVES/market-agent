@@ -170,6 +170,7 @@ export interface BrandBuilderData {
   canEditMethods: boolean;
   methods: BrandMethod[];
   guide?: {
+    flow?: "interview" | "revision";
     status: "question" | "ready" | "building" | "done";
     question: string;
     answers: { question: string; answer: string }[];

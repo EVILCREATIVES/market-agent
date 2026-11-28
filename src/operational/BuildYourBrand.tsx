@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from "react";
 import { ArrowDown, ArrowRight, ArrowUpRight, Check, CircleAlert, Compass, Eye, LoaderCircle, Maximize2, Pencil, Plus, ScrollText, Sparkles, Trash2, X } from "lucide-react";
 import { apiFetch } from "../auth";
+import questions from "./brand-builder-questions.json";
 import sectionList from "./brand-builder-sections.json";
 import relationships from "./brand-relationships.json";
 import type { BrandBuilderData, BrandDiscovery, BrandFace, BrandFoundation, BrandLesson, BrandMeaning, BrandMethod, BrandPreview, BrandSourceRecord, BrandSystem, BrandTheme } from "./brand-builder-types";
@@ -115,6 +116,7 @@ export default function BuildYourBrand({ workspace, onWorkspaceUpdate, onOpenBra
   const foundation = data?.draft.foundation;
   const guide = data?.guide;
   const guiding = Boolean(guide && guide.status !== "done");
+  const questionNumber = guide?.flow === "interview" ? guide.answers.length + 1 : 0;
   const direction = discovery?.directions.find((item) => item.id === data?.draft.directionId);
   const system = data?.draft.system;
   const approved = data?.approved;
@@ -151,8 +153,8 @@ export default function BuildYourBrand({ workspace, onWorkspaceUpdate, onOpenBra
 
   async function submitAnswer(event: FormEvent) {
     event.preventDefault();
-    if (busy || !answer.trim()) return;
-    const result = await command("answer", { answer }, data?.revision, "Reading your answer…");
+    if (busy || !guide?.question || !answer.trim()) return;
+    const result = await command("answer", { question: guide.question, answer });
     if (!result) return;
     setAnswer("");
     if (result.guide?.status === "ready") await build(result);
@@ -181,12 +183,13 @@ export default function BuildYourBrand({ workspace, onWorkspaceUpdate, onOpenBra
       {currentView === "Studio" && <>
         {guiding && guide?.status === "question" && <section className="byb-question">
           <form onSubmit={(event) => void submitAnswer(event)}>
+            {questionNumber > 0 && <p className="byb-question-count">Question {questionNumber} of {questions.length}</p>}
             <h2><label htmlFor="byb-answer">{guide.question}</label></h2>
             <p id="byb-answer-hint">A sentence or two is enough.</p>
             <textarea id="byb-answer" ref={answerField} aria-describedby="byb-answer-hint" value={answer} rows={3}
               maxLength={1600} onChange={(event) => setAnswer(event.target.value)} disabled={Boolean(busy)} />
             <div className="byb-actions">
-              <button className="byb-primary" disabled={Boolean(busy) || !answer.trim()}>Continue <ArrowRight size={16} /></button>
+              <button className="byb-primary" disabled={Boolean(busy) || !answer.trim()}>{questionNumber === questions.length ? "Build my brand" : "Continue"} <ArrowRight size={16} /></button>
               {system && <button type="button" className="byb-textlink" disabled={Boolean(busy)}
                 onClick={async () => { if (await command("return-to-draft")) setAnswer(""); }}>Cancel change</button>}
             </div>
