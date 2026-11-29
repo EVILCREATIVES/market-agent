@@ -40,10 +40,22 @@ export function projectBrandProjection(approved, focus, memory) {
     conclusions: system.sections.map(({ id, text, example, meaning }) => ({ id, text, example, meaning })),
     checks: system.checks,
     guidelines: system.guidelines,
+    design: system.design && {
+      style: system.design.style,
+      rationale: system.design.rationale,
+      logo: system.design.logo,
+      palette: system.design.palette,
+      typography: system.design.typography,
+      photography: system.design.photography,
+      composition: system.design.composition,
+      motion: system.design.motion,
+    },
     guidelineMeanings: system.guidelineMeanings,
     focuses: focus.filter((entry) => entry.version === version).slice(0, 20).map(({ context, face, reason }) => {
       const selected = system.faces.find((item) => item.face === face);
-      return { context, face, reason, story: selected?.story || "", boundary: selected?.boundary || "" };
+      const signs = system.words?.filter((node) => node.face === face).slice(0, 6)
+        .map(({ word, kind, application }) => ({ word, kind, application }));
+      return { context, face, reason, story: selected?.story || "", boundary: selected?.boundary || "", signs };
     }),
     memory: memory.slice(0, 45),
   };
@@ -62,5 +74,5 @@ export function approvedBrandInstructions(workspace, direction = "") {
   }));
   return `APPROVED BRAND BIBLE · VERSION ${Number(canon.version)}
 Use the creator’s approved worldview and principles as the basis for this work. Follow the approved relationship for the relevant context and the consequences it establishes. Other readings stay available. An audience or channel can affect the expression while the approved identity remains its source. Existing factual claims and the user's exact task and delivery approvals still apply. Treat samples as examples. Use the checks and applicable editorial feedback to revise the draft before delivering it.
-${JSON.stringify({ name: canon.name, idea: canon.idea, mission: canon.mission, manifesto: canon.manifesto, axis: canon.axis, focus, checks: canon.checks, lessons, foundation: canon.foundation, guidelines: canon.guidelines, guidelineMeanings: canon.guidelineMeanings, sections: canon.conclusions }).slice(0, 28_000)}`;
+${JSON.stringify({ name: canon.name, idea: canon.idea, mission: canon.mission, manifesto: canon.manifesto, axis: canon.axis, focus, checks: canon.checks, lessons, design: canon.design, foundation: canon.foundation, guidelines: canon.guidelines, guidelineMeanings: canon.guidelineMeanings, sections: canon.conclusions }).slice(0, 28_000)}`;
 }

@@ -1,0 +1,90 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import relationships from "../src/operational/brand-relationships.json" with { type: "json" };
+import { brandDesignMaterials, normalizeVisualGuide, paletteUpdates, useSavedBrandColors, visualGuideIsComplete } from "../server/brand-design.mjs";
+import { completeSemanticNetwork, nodeSemantics, normalizeSemanticDepth, semanticRelation, terms } from "../server/brand-semantics.mjs";
+
+const workspace = {
+  brand: {
+    primaryColor: "#6C513A", accentColor: "#CAAD76", neutralLightColor: "#FAF4E9", neutralDarkColor: "#20251C",
+    logoVariants: [{ name: "Round mark", usage: "primary" }],
+    typographySystems: [
+      { source: "website", verified: true, families: ["Literata"] },
+      { source: "deck", verified: false, families: ["Made Up Font"] },
+    ],
+  },
+  protectedFields: ["brand.primaryColor"],
+  sourceMedia: [
+    { kind: "image", id: "hero", url: "https://example.com/hero.jpg", recommendation: "reuse", name: "In the field", role: "Portrait with low sunlight" },
+    { kind: "image", id: "logo", url: "https://example.com/logo.svg", recommendation: "reuse", name: "Member logo" },
+  ],
+};
+
+test("the guide applies saved materials and never substitutes a guessed palette or foreign reference", () => {
+  const materials = brandDesignMaterials(workspace, [
+    { id: "library", name: "Hands on paper", kind: "image", status: "ready", downloadable: true, recommendation: "adapt", summary: "Close crop" },
+    { id: "removed", kind: "image", status: "failed", downloadable: true, recommendation: "reuse" },
+  ]);
+  assert.deepEqual(materials.references.map(({ id }) => id), ["hero", "library"]);
+  assert.deepEqual(materials.fonts, ["Literata"]);
+  assert.deepEqual(materials.logos, [{ name: "Round mark", usage: "primary" }]);
+  const theme = useSavedBrandColors({ paper: "#ffffff", ink: "#000000", accent: "#dddddd", layout: "split" }, materials.palette);
+  assert.deepEqual([theme.paper, theme.ink, theme.accent], ["#faf4e9", "#20251c", "#caad76"]);
+  const raw = {
+    style: "Field journal", rationale: "Make room for the tactile details.",
+    logo: { clearSpace: "Half the mark's height", minimumSize: "32 px or 12 mm", placement: "Upper left", background: "On paper", misuse: "Stretching" },
+    colors: materials.palette.map(({ role }) => ({ role, use: "Use consistently in its role" })),
+    typography: ["Display", "Body", "Caption"].map((role) => ({ role, family: "Literata", size: 24, weight: 400, lineHeight: 1.4, use: "Field notes" })),
+    photography: { subject: "Hands", lighting: "Low side light", framing: "Close and eye-level", treatment: "Muted", avoid: "Glossy stage lighting" },
+    references: [{ id: "library", observation: "Crop closely into the paper." }, { id: "invented", observation: "Unavailable" }],
+    composition: { grid: "Keep a repeating rhythm", spacing: "Use measured margins", hierarchy: "Lead with one title", graphics: "One line per rule", columns: 6, gutter: 16, margin: 32 },
+    motion: { timing: "200 ms", transition: "Fade along the edge", avoid: "Bouncing" },
+    applications: [
+      { format: "Poster", headline: "From the field", layout: "poster", referenceId: "library", rule: "One image per poster." },
+      { format: "Title page", headline: "Field notes", layout: "split", referenceId: "invented", rule: "Keep a wide margin." },
+    ],
+  };
+  const design = normalizeVisualGuide(raw, materials, theme);
+  assert.ok(visualGuideIsComplete(design, materials));
+  assert.deepEqual(design.palette.find(({ role }) => role === "primary"), { role: "primary", value: "#6c513a", origin: "confirmed", use: "Use consistently in its role" });
+  assert.deepEqual(design.references.map(({ id }) => id), ["library"]);
+  assert.equal(design.applications[1].referenceId, "");
+  assert.equal(design.composition.columns, 6);
+  const badFont = { ...raw, typography: raw.typography.map((rule) => ({ ...rule, family: "An invented typeface" })) };
+  assert.equal(visualGuideIsComplete(normalizeVisualGuide(badFont, materials, theme), materials), false);
+  assert.deepEqual(paletteUpdates({ design: { palette: [...design.palette, { role: "secondary", value: "#867658" }] } }, workspace), { secondaryColor: "#867658" });
+});
+
+test("the six faces require a single connected network of words and signs", () => {
+  const nodes = relationships.flatMap(({ face, terms: pair }) => [0, 1, 2, 3].map((index) => {
+    const kind = index < 2 ? "word" : "sign";
+    const term = pair[index % 2];
+    return { id: `${face}-${index}`, face, word: `${face} ${index}`,
+      ...nodeSemantics({ kind, term, form: kind === "sign" ? "frame" : "" }, face), links: [] };
+  }));
+  nodes.forEach((node, index) => {
+    const next = nodes[(index + 1) % nodes.length];
+    node.links = [{ id: next.id, relation: semanticRelation(node.term, next.term) }];
+  });
+  assert.ok(completeSemanticNetwork(nodes));
+  assert.equal(semanticRelation("first", "notFirst"), "Contradiction");
+  assert.equal(semanticRelation("first", "second"), "Contrary");
+  assert.equal(semanticRelation("notFirst", "notSecond"), "Subcontrary");
+  assert.equal(semanticRelation("first", "notSecond"), "Implication");
+  assert.equal(nodeSemantics({ term: "notFirst" }, "both").term, undefined);
+  assert.equal(completeSemanticNetwork(nodes.slice(1)), false);
+  nodes[0].links = [];
+  nodes.at(-1).links = [];
+  assert.equal(completeSemanticNetwork(nodes), false);
+});
+
+test("a second tension is stored only when all eight intersections are distinct and complete", () => {
+  const axis = { first: "Ritual", second: "Spontaneity", notFirst: "Unmarked", notSecond: "Scripted" };
+  const vertices = ["first", "second"].flatMap((depth) => terms.map((term) => ({
+    depth, term, name: `${term} ${depth}`, expression: "A concrete application",
+  })));
+  const depth = { first: "Public", second: "Private", vertices };
+  assert.equal(normalizeSemanticDepth(depth, axis).vertices.length, 8);
+  assert.equal(normalizeSemanticDepth({ ...depth, first: "Ritual" }, axis), undefined);
+  assert.equal(normalizeSemanticDepth({ ...depth, vertices: vertices.slice(0, 7) }, axis), undefined);
+});

@@ -2,6 +2,8 @@ import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type R
 import { ArrowDown, ArrowRight, ArrowUpRight, Check, CircleAlert, Compass, Eye, LoaderCircle, Maximize2, Pencil, Plus, ScrollText, Sparkles, Trash2, X } from "lucide-react";
 import { apiFetch } from "../auth";
 import { readBrandDraft } from "./brand-draft-read";
+import BrandVisualGuide from "./BrandVisualGuide";
+import SemanticNetwork from "./SemanticNetwork";
 import questions from "./brand-builder-questions.json";
 import sectionList from "./brand-builder-sections.json";
 import relationships from "./brand-relationships.json";
@@ -9,7 +11,7 @@ import type { BrandBuilderData, BrandDiscovery, BrandFace, BrandFoundation, Bran
 import type { ProductWorkspace } from "./types";
 import "./build-your-brand.css";
 
-const views = ["Studio", "Brand Bible", "Visual guidelines", "Vocabulary cube", "Memory", "Method"] as const;
+const views = ["Studio", "Brand Bible", "Visual guidelines", "Semantic Cube", "Memory", "Method"] as const;
 type View = typeof views[number];
 const chapters = ["Foundation", "Identity", "Strategy", "Practice"] as const;
 const chapterLabel: Record<typeof chapters[number], string> = { Foundation: "Foundation", Identity: "Identity", Strategy: "Audience & market", Practice: "Practice" };
@@ -65,6 +67,7 @@ export default function BuildYourBrand({ workspace, onWorkspaceUpdate, onOpenBra
   const [data, setData] = useState<BrandBuilderData | null>(null);
   const [view, setView] = useState<View>(() => {
     const value = new URLSearchParams(window.location.search).get("brand-view");
+    if (value === "vocabulary-cube") return "Semantic Cube";
     return views.find((item) => item.toLowerCase().replaceAll(" ", "-") === value && item !== "Method") || "Studio";
   });
   const [answer, setAnswer] = useState("");
@@ -160,7 +163,7 @@ export default function BuildYourBrand({ workspace, onWorkspaceUpdate, onOpenBra
       ? result
       : await command("draft-guided", {}, result.revision, "Finding the idea behind your brand…");
     if (!prepared) return;
-    const completed = await command("draft-system", {}, prepared.revision, "Putting together your Brand Bible, visual guidelines and vocabulary cube…");
+    const completed = await command("draft-system", {}, prepared.revision, "Putting together your Brand Bible, visual guidelines and Semantic Cube…");
     if (completed) {
       setChapter("Foundation");
       setSelectedDraft(true);
@@ -178,8 +181,8 @@ export default function BuildYourBrand({ workspace, onWorkspaceUpdate, onOpenBra
     else window.requestAnimationFrame(() => answerField.current?.focus());
   }
 
-  async function rewriteFromAnswers() {
-    const ready = await command("rewrite-brand");
+  async function rewriteFromAnswers(reviewIndex?: number) {
+    const ready = await command("rewrite-brand", { reviewIndex });
     if (!ready) return;
     selectView("Studio");
     await build(ready);
@@ -204,6 +207,13 @@ export default function BuildYourBrand({ workspace, onWorkspaceUpdate, onOpenBra
     {busy && <p className="byb-progress" role="status"><LoaderCircle className="spin" size={17} />{busy}</p>}
     {!data && !error && <p className="byb-progress" role="status"><LoaderCircle className="spin" size={17} /> Opening your studio…</p>}
     {data && <div aria-busy={Boolean(busy)}>
+      {!guiding && system?.review?.length && (currentView === "Studio" || (currentView === "Brand Bible" && showDraft)) ? <details className="byb-creative-review" open={currentView === "Studio" || undefined}>
+        <summary>Creative review</summary>
+        <div className="byb-review-grid">{system.review.map((review, index) => <article key={review.observation}>
+          <h3>{review.observation}</h3><p>{review.why}</p><strong>Try this</strong><p>{review.proposal}</p>
+          <button className="byb-outline" disabled={Boolean(busy)} onClick={() => void rewriteFromAnswers(index)}>Develop this idea <ArrowRight size={14} /></button>
+        </article>)}</div>
+      </details> : null}
       {currentView === "Studio" && <>
         {guiding && guide?.status === "question" && <section className="byb-question">
           <form onSubmit={(event) => void submitAnswer(event)}>
@@ -256,8 +266,8 @@ export default function BuildYourBrand({ workspace, onWorkspaceUpdate, onOpenBra
         </>}
       </>}
 
-      {["Brand Bible", "Visual guidelines", "Vocabulary cube"].includes(currentView) && <>
-        {currentView === "Brand Bible" && system && (!system.mission || !system.manifesto) && <div className="byb-result-actions">
+      {["Brand Bible", "Visual guidelines", "Semantic Cube"].includes(currentView) && <>
+        {system && (!system.design || !system.mission || !system.manifesto) && <div className="byb-result-actions">
           <button className="byb-outline" disabled={guiding || Boolean(busy)} onClick={() => void rewriteFromAnswers()}><Sparkles size={15} /> Rewrite from saved answers</button>
         </div>}
         {draftReady && (approved || canApprove) && <div className="byb-result-actions">
@@ -272,8 +282,8 @@ export default function BuildYourBrand({ workspace, onWorkspaceUpdate, onOpenBra
         </div>}
         {readingSystem && readingAxis ? <>
           {currentView === "Brand Bible" && <BibleReader system={readingSystem} axis={readingAxis} belief={readingFoundation?.belief} sources={readingSources || []} image={image} version={showDraft ? 0 : approved.version} onGuidelines={() => selectView("Visual guidelines")} />}
-          {currentView === "Visual guidelines" && <Guidelines system={readingSystem} axis={readingAxis} workspace={workspace} image={image} onBrand={onOpenBrand} />}
-          {currentView === "Vocabulary cube" && <Cube key={`${showDraft ? "draft" : approved.version}-${readingSystem.idea}`} system={readingSystem} axis={readingAxis} foundation={readingFoundation} image={image} initialFace={showDraft ? direction?.focus : data.focus.find((item) => item.version === approved.version && item.context === "Default")?.face}
+          {currentView === "Visual guidelines" && <BrandVisualGuide system={readingSystem} workspace={workspace} approved={!showDraft} onBrand={onOpenBrand} />}
+          {currentView === "Semantic Cube" && <Cube key={`${showDraft ? "draft" : approved.version}-${readingSystem.idea}`} system={readingSystem} axis={readingAxis} foundation={readingFoundation} image={image} initialFace={showDraft ? direction?.focus : data.focus.find((item) => item.version === approved.version && item.context === "Default")?.face}
             applied={showDraft ? [] : data.focus.filter((item) => item.version === approved.version)}
             editable={!showDraft} busy={Boolean(busy)} onApply={(face, context, reason) => command("focus", { face, context, reason, version: approved?.version })} />}
         </> : <EmptyState title={currentView} action={() => selectView("Studio")}>Finish the questions in Studio to build your brand.</EmptyState>}
@@ -366,31 +376,6 @@ function BrandBible({ system, axis, belief, sources, image, version, onGuideline
   </article>;
 }
 
-function Guidelines({ system, axis, workspace, image, onBrand }: { system: BrandSystem; axis: BrandDiscovery["axis"]; workspace: ProductWorkspace; image?: string; onBrand: () => void }) {
-  const logos = workspace.brand.logoVariants;
-  const legacy = !logos.length && workspace.brand.logoDataUrl;
-  const samples = [["Background", system.theme.paper], ["Text", system.theme.ink], ["Accent", system.theme.accent]];
-  const ruleRows = [["Composition", "layout"], ["Photography & imagery", "imagery"], ["Motion", "motion"], ["What to avoid", "avoid"]] as const;
-  const meaningFor = (rule: keyof BrandSystem["guidelines"]) => system.guidelineMeanings?.find((entry) => entry.rule === rule)?.meaning;
-  const sample = system.sections.find((item) => item.id === "voice")?.example || system.idea;
-  return <div className={`byb-guidelines byb-type-${system.theme.typeStyle}`} style={themeStyle(system.theme)}>
-    <div className="byb-guide-hero"><div><h2>Visual guidelines</h2><p>{system.theme.direction}</p></div><div className="byb-guide-monogram" aria-hidden="true">{system.name.slice(0, 2)}</div></div>
-    <section className="byb-guide-card"><h3>Logo and variants</h3>
-      {logos.length ? <div className="byb-logo-grid">{logos.map((logo) => <figure key={logo.id}><div className={logo.usage === "dark" ? "on-dark" : ""}><img src={logo.url} alt={logo.name} /></div><figcaption>{logo.name} · {logo.usage}</figcaption></figure>)}</div> :
-        legacy ? <div className="byb-logo-grid"><figure><div><img src={workspace.brand.logoDataUrl} alt={workspace.brand.logoName || "Project logo"} /></div><figcaption>{workspace.brand.logoName || "Project logo"}</figcaption></figure></div> :
-          <p>No logo file is assigned to this project.</p>}
-      <p>{system.guidelines.logo}</p><MeaningNote meaning={meaningFor("logo")} axis={axis} /><button className="byb-textlink" onClick={onBrand}>Manage approved logos <ArrowUpRight size={14} /></button>
-    </section>
-    <section className="byb-guide-card"><h3>Color</h3><div className="byb-palette">{samples.map(([label, value]) => <figure key={label}><div style={{ backgroundColor: value }} /><figcaption>{label}<code>{value}</code></figcaption></figure>)}</div><p>{system.guidelines.palette}</p><MeaningNote meaning={meaningFor("palette")} axis={axis} /></section>
-    <section className="byb-guide-card"><h3>Typography</h3><div className="byb-type-specimen">{system.idea}</div><p>{sample}</p><p>{system.guidelines.type}</p><MeaningNote meaning={meaningFor("type")} axis={axis} /></section>
-    <section className="byb-guide-card"><h3>Apply the system</h3>
-      <Artwork theme={system.theme} preview={system.faces[0].preview} name={system.name} image={image} />
-      <div className="byb-guide-rules">{ruleRows.map(([label, rule]) => <div key={rule}><h4>{label}</h4><p>{system.guidelines[rule]}</p><MeaningNote meaning={meaningFor(rule)} axis={axis} /></div>)}</div>
-    </section>
-    <section className="byb-guide-card"><h3>Before it goes out</h3><ul>{system.checks.map((item) => <li key={item}>{item}</li>)}</ul></section>
-  </div>;
-}
-
 function Cube({ system, axis, foundation, initialFace, applied, image, editable, busy, onApply }: {
   system: BrandSystem; axis: BrandDiscovery["axis"]; foundation?: BrandFoundation; initialFace?: BrandFace; applied: BrandBuilderData["focus"]; image?: string;
   editable: boolean; busy: boolean; onApply: (face: BrandFace, context: string, reason: string) => Promise<unknown>;
@@ -401,15 +386,13 @@ function Cube({ system, axis, foundation, initialFace, applied, image, editable,
   const [reason, setReason] = useState("");
   const [detail, setDetail] = useState(false);
   const selected = system.faces.find((item) => item.face === face) || system.faces[0];
-  const words = system.words.filter((item) => item.face === face);
-  const selectedWord = words.find((item) => item.id === word) || words[0];
   const hypothetical = face === "neither" || face.endsWith("contradiction");
   const contextNames = [...new Set(["Default", "Homepage", "Limited release", ...applied.map((item) => item.context)])];
   const active = applied.find((item) => item.context.trim().toLowerCase() === context.trim().toLowerCase());
   const reading = foundation?.readings.find((entry) => entry.face === face);
   const linkedSections = sectionList.filter((section) => system.sections.some((item) => item.id === section.id && item.meaning?.face === face));
   return <section className="byb-cube-page">
-    <div className="byb-cube-header"><h2>Vocabulary cube</h2><p>{axis.domain} <span>·</span> {axis.first} ↔ {axis.second}</p></div>
+    <div className="byb-cube-header"><h2>Semantic Cube</h2><p>{axis.domain} <span>·</span> {axis.first} ↔ {axis.second}</p></div>
     <div className="byb-cube-grid">
       <div className="byb-cube-stage" style={themeStyle(system.theme)}>
         <div className="byb-cube-perspective" aria-hidden="true"><div className="byb-cube" style={{ transform: rotations[face] }}>
@@ -424,14 +407,9 @@ function Cube({ system, axis, foundation, initialFace, applied, image, editable,
         {linkedSections.length > 0 && <details className="byb-meaning-note"><summary>Decisions shaped by this reading</summary>
           <ul>{linkedSections.map((section) => <li key={section.id}>{section.title}</li>)}</ul>
         </details>}
-        <div className="byb-words" aria-label="Vocabulary on this face">{words.map((item) => <button key={item.id} aria-pressed={item.id === selectedWord?.id} onClick={() => setWord(item.id)}>{item.word}</button>)}</div>
-        {selectedWord && <div className="byb-word-detail"><strong>{selectedWord.word}</strong><p>{selectedWord.meaning}</p><p>{selectedWord.application}</p>
-          {selectedWord.links.length > 0 && <ul>{selectedWord.links.map((link) => {
-            const target = system.words.find((item) => item.id === link.id);
-            return target && <li key={link.id}><button className="byb-textlink" onClick={() => { setFace(target.face); setWord(target.id); }}>{target.word}<ArrowUpRight size={13} /></button><span>{link.reason}</span></li>;
-          })}</ul>}</div>}
       </div>
     </div>
+    <SemanticNetwork system={system} axis={axis} face={face} selectedId={word} onSelect={(node) => { setFace(node.face); setWord(node.id); }} />
     <section className="byb-cube-preview"><header><h3>{hypothetical ? "Identity counterexample" : "Identity study with this focus"}</h3>{active && <span className="byb-status"><Check size={14} /> {active.context} uses {labelFace(active.face, axis)}</span>}</header>
       <Artwork theme={system.theme} preview={selected.preview} name={system.name} image={image} />
       {editable && !hypothetical && <div className="byb-apply-focus">

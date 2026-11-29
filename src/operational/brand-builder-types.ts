@@ -85,7 +85,33 @@ export interface BrandWord {
   word: string;
   meaning: string;
   application: string;
-  links: { id: string; reason: string }[];
+  kind?: "word" | "sign";
+  term?: BrandTerm;
+  form?: "frame" | "repeat" | "line" | "field" | "cluster" | "gesture";
+  links: { id: string; reason: string; relation?: string }[];
+}
+
+export type BrandTerm = "first" | "second" | "notFirst" | "notSecond";
+export type PaletteRole = "primary" | "secondary" | "accent" | "paper" | "ink";
+
+export interface BrandReference {
+  id: string;
+  name: string;
+  source: "connected" | "library";
+  observation: string;
+}
+
+export interface BrandVisualSystem {
+  style: string;
+  rationale: string;
+  logo: { clearSpace: string; minimumSize: string; placement: string; background: string; misuse: string };
+  palette: { role: PaletteRole; value: string; origin: "confirmed" | "saved" | "proposed"; use: string }[];
+  typography: { role: string; family: string; origin: "saved" | "proposed"; use: string; weight: number; size: number; lineHeight: number }[];
+  photography: { subject: string; lighting: string; framing: string; treatment: string; avoid: string };
+  references: BrandReference[];
+  composition: { grid: string; spacing: string; hierarchy: string; graphics: string; columns: number; gutter: number; margin: number };
+  motion: { timing: string; transition: string; avoid: string };
+  applications: { format: string; headline: string; copy: string; rule: string; layout: BrandLayout; referenceId: string }[];
 }
 
 export interface BrandSystem {
@@ -93,6 +119,9 @@ export interface BrandSystem {
   idea: string;
   mission?: string;
   manifesto?: string;
+  review?: { observation: string; why: string; proposal: string }[];
+  design?: BrandVisualSystem;
+  depth?: { first: string; second: string; vertices: { term: BrandTerm; depth: "first" | "second"; name: string; expression: string }[] };
   theme: BrandTheme;
   sections: BrandSection[];
   faces: BrandCubeFace[];
