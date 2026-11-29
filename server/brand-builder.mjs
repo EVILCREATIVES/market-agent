@@ -105,6 +105,42 @@ async function readMethods(database) {
   });
 }
 
+export async function readSavedBrand(database, userId, projectId, canEditMethods) {
+  const query = () => database.query(`SELECT builds.revision, builds.data
+    FROM market_agent_states AS workspace
+    LEFT JOIN market_agent_brand_builds AS builds ON builds.user_id = workspace.user_id AND builds.project_id = $2
+    WHERE workspace.user_id = $1 AND EXISTS (
+      SELECT 1 FROM jsonb_array_elements(workspace.state->'projects') AS entries(project)
+      WHERE project->>'id' = $2
+    )`, [userId, projectId]);
+  const { rows } = await query().catch(async (error) => {
+    if (error.code !== "42P01") throw error;
+    await ensureBuilderTables(database);
+    return query();
+  });
+  const row = rows[0];
+  if (!row) throw fail("This project could not be found. Open a saved project and try again.", 404);
+  const data = row.data || emptyBrandBuild();
+  return {
+    ...clientBuild(data),
+    revision: Number(row.revision || 0),
+    canEditMethods,
+    methods: canEditMethods ? await readMethods(database).catch((error) => {
+      if (error.code !== "DATABASE_UNAVAILABLE" && error.code !== "42P01") throw error;
+      return [];
+    }) : [],
+  };
+}
+
+function clientBuild(data) {
+  const guide = currentBrandGuide(data);
+  const { pendingFoundation, ...saved } = data;
+  return {
+    ...saved,
+    guide: guide ? { flow: guide.flow, status: guide.status, question: guide.question, answers: guide.answers.map(({ question, answer }) => ({ question, answer })) } : null,
+  };
+}
+
 export function isBrandMethodOwner(email, env = process.env) {
   return Boolean(email && email.toLowerCase() === (env.OWNER_EMAIL || "unleash@evilcreatives.com").trim().toLowerCase());
 }
@@ -536,11 +572,12 @@ function brandPatch(system) {
 
 export async function brandBuilderRequest(account, projectId, body = {}, env = process.env) {
   if (!projectId || projectId.length > 200) throw fail("Choose a saved project first.", 400);
-  const workspace = await loadProjectForSectorResearch(account.userId, projectId, env);
   const database = getPool(env);
-  await ensureBuilderTables(database);
   const canEditMethods = isBrandMethodOwner(account.email, env);
   const action = body.action || "read";
+  if (action === "read") return readSavedBrand(database, account.userId, projectId, canEditMethods);
+  const workspace = await loadProjectForSectorResearch(account.userId, projectId, env);
+  await ensureBuilderTables(database);
   if (action === "save-method") {
     if (!canEditMethods) throw fail("Only the workspace owner can publish global brand methods.", 403);
     return saveMethod(database, account, body);
@@ -549,7 +586,6 @@ export async function brandBuilderRequest(account, projectId, body = {}, env = p
   const revision = Number(rows[0]?.revision || 0);
   const data = rows[0]?.data || emptyBrandBuild();
   const guide = currentBrandGuide(data);
-  if (action === "read") return { revision, ...data, guide, canEditMethods, methods: canEditMethods ? await readMethods(database) : [] };
   if (body.revision !== revision) throw fail("This draft changed in another tab. Reload the latest version.", 409);
   const draft = data.draft;
   const at = new Date().toISOString();
@@ -623,5 +659,5 @@ export async function brandBuilderRequest(account, projectId, body = {}, env = p
   } else {
     throw fail("Choose a valid brand action.", 400);
   }
-  return { ...await saveBuild(database, account, projectId, revision, data, projectUpdate), guide: currentBrandGuide(data), canEditMethods };
+  return { ...clientBuild(await saveBuild(database, account, projectId, revision, data, projectUpdate)), canEditMethods };
 }

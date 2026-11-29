@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from "react";
 import { ArrowDown, ArrowRight, ArrowUpRight, Check, CircleAlert, Compass, Eye, LoaderCircle, Maximize2, Pencil, Plus, ScrollText, Sparkles, Trash2, X } from "lucide-react";
 import { apiFetch } from "../auth";
+import { readBrandDraft } from "./brand-draft-read";
 import questions from "./brand-builder-questions.json";
 import sectionList from "./brand-builder-sections.json";
 import relationships from "./brand-relationships.json";
@@ -76,14 +77,23 @@ export default function BuildYourBrand({ workspace, onWorkspaceUpdate, onOpenBra
 
   async function read(signal?: AbortSignal) {
     const url = `/api/brand-builder?projectId=${encodeURIComponent(workspace.id)}`;
-    let response = await apiFetch(url, { signal });
-    if (response.status === 404 && !signal?.aborted) {
-      await new Promise((resolve) => window.setTimeout(resolve, 800));
-      response = await apiFetch(url, { signal });
+    const result = await readBrandDraft(() => apiFetch(url, { signal, cache: "no-store" }), signal);
+    if (!signal?.aborted) {
+      setData((current) => current && current.revision > result.revision ? current : result);
+      setError("");
+      setConnectionNeeded(false);
     }
-    const result = await response.json();
-    if (!response.ok) throw new Error(result.error || "Your brand workspace could not open.");
-    if (!signal?.aborted) { setData(result); setError(""); }
+  }
+
+  async function reload() {
+    setBusy("Opening your saved brand…");
+    try {
+      await read();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Couldn’t reopen your saved brand.");
+    } finally {
+      setBusy("");
+    }
   }
 
   useEffect(() => {
@@ -117,6 +127,11 @@ export default function BuildYourBrand({ workspace, onWorkspaceUpdate, onOpenBra
   const discovery = data?.draft.discovery;
   const foundation = data?.draft.foundation;
   const guide = data?.guide;
+  const savedAnswers = guide && guide.answers.length > 0 && <details className="byb-answers">
+    <summary>Your saved answers</summary>
+    <dl>{guide.answers.map(({ question, answer }, index) =>
+      <div key={index}><dt>{question}</dt><dd>{answer}</dd></div>)}</dl>
+  </details>;
   const guiding = Boolean(guide && guide.status !== "done");
   const questionNumber = guide?.flow === "interview" ? guide.answers.length + 1 : 0;
   const direction = discovery?.directions.find((item) => item.id === data?.draft.directionId);
@@ -178,7 +193,7 @@ export default function BuildYourBrand({ workspace, onWorkspaceUpdate, onOpenBra
     </nav>}
     {error && <div className="byb-alert" role="alert"><CircleAlert size={17} /><span>{error}</span>
       {connectionNeeded ? <button className="byb-outline" onClick={onConnect}>Open Integrations</button> :
-        <button className="byb-outline" disabled={Boolean(busy)} onClick={() => void read().catch((cause) => setError(cause.message))}>Reload saved work</button>}</div>}
+        <button className="byb-outline" disabled={Boolean(busy)} onClick={() => void reload()}>Reload saved work</button>}</div>}
     {busy && <p className="byb-progress" role="status"><LoaderCircle className="spin" size={17} />{busy}</p>}
     {!data && !error && <p className="byb-progress" role="status"><LoaderCircle className="spin" size={17} /> Opening your studio…</p>}
     {data && <div aria-busy={Boolean(busy)}>
@@ -196,11 +211,7 @@ export default function BuildYourBrand({ workspace, onWorkspaceUpdate, onOpenBra
                 onClick={async () => { if (await command("return-to-draft")) setAnswer(""); }}>Cancel change</button>}
             </div>
           </form>
-          {guide.answers.length > 0 && <details className="byb-answers">
-            <summary>Your answers</summary>
-            <dl>{guide.answers.map(({ question, answer }, index) =>
-              <div key={index}><dt>{question}</dt><dd>{answer}</dd></div>)}</dl>
-          </details>}
+          {savedAnswers}
         </section>}
         {guiding && guide && guide.status !== "question" && <section className="byb-question byb-question--resume">
           <h2>{busy ? "Putting your brand together" : "Your answers are saved"}</h2>
@@ -208,6 +219,7 @@ export default function BuildYourBrand({ workspace, onWorkspaceUpdate, onOpenBra
             <button className="byb-primary" onClick={() => void build(data)}>{error ? "Retry brand draft" : "Finish my brand"} <ArrowRight size={16} /></button>
             {system && <button className="byb-textlink" onClick={() => void command("return-to-draft")}>Cancel change</button>}
           </div>}
+          {savedAnswers}
         </section>}
         {!guiding && system && discovery && <>
           <div className="byb-chapter-header"><div><h2>Edit your brand</h2><p>{system.idea}</p></div>

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import sections from "../src/operational/brand-builder-sections.json" with { type: "json" };
 import relationships from "../src/operational/brand-relationships.json" with { type: "json" };
-import { brandChaptersAfterEdit, emptyBrandBuild, isBrandMethodOwner, normalizeBrandFoundation, normalizeBrandSystem, normalizeBrandTheme, normalizeGuidedDraft, currentBrandGuide, answerBrandQuestion, draftWithFeedback } from "../server/brand-builder.mjs";
+import { brandChaptersAfterEdit, emptyBrandBuild, isBrandMethodOwner, normalizeBrandFoundation, normalizeBrandSystem, normalizeBrandTheme, normalizeGuidedDraft, currentBrandGuide, answerBrandQuestion, draftWithFeedback, readSavedBrand } from "../server/brand-builder.mjs";
 import { approvedBrandInstructions, projectBrandProjection, relevantBrandLessons, repeatedBrandFeedback } from "../server/brand-canon.mjs";
 import { readBrandBuilderSources } from "../server/agent.mjs";
 
@@ -25,6 +25,26 @@ function fixture() {
     checks: ["Is the central ritual recognizable?", "Does the variation create a sensory change?", "Is the featured blend available?"],
   };
 }
+
+test("reloading an active brand returns its saved answers and revision", async () => {
+  const data = emptyBrandBuild();
+  const answers = Array.from({ length: 8 }, (_, index) => ({ topic: "project", question: `Question ${index}`, answer: `Answer ${index}` }));
+  data.guide = { status: "building", flow: "interview", answers, candidate: { foundation: founderReading() } };
+  const database = {
+    async query(sql, params) {
+      assert.match(sql, /workspace\.user_id = \$1/);
+      assert.match(sql, /project->>'id' = \$2/);
+      assert.deepEqual(params, ["account-1", "project-1"]);
+      return { rows: [{ revision: 9, data }] };
+    },
+  };
+  const snapshot = await readSavedBrand(database, "account-1", "project-1", false);
+  assert.equal(snapshot.revision, 9);
+  assert.equal(snapshot.guide.status, "building");
+  assert.deepEqual(snapshot.guide.answers, answers.map(({ question, answer }) => ({ question, answer })));
+  assert.equal("candidate" in snapshot.guide, false);
+  assert.ok(data.guide.candidate.foundation);
+});
 
 test("brand generation retries a model timeout with the same saved inputs and less reasoning overhead", async (t) => {
   const saved = { creatorAnswers: ["A project description", "The rest of the interview"] };
