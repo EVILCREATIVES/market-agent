@@ -178,6 +178,13 @@ export default function BuildYourBrand({ workspace, onWorkspaceUpdate, onOpenBra
     else window.requestAnimationFrame(() => answerField.current?.focus());
   }
 
+  async function rewriteFromAnswers() {
+    const ready = await command("rewrite-brand");
+    if (!ready) return;
+    selectView("Studio");
+    await build(ready);
+  }
+
   async function approve() {
     const result = await command("approve");
     if (result) { setSelectedDraft(false); selectView("Brand Bible"); notify(`Brand Bible approved · Version ${result.approved?.version}`); }
@@ -239,7 +246,7 @@ export default function BuildYourBrand({ workspace, onWorkspaceUpdate, onOpenBra
                   <summary>{item.title}</summary><p>{entry.text}</p><blockquote>{entry.example}</blockquote>
                   <MeaningNote meaning={entry.meaning} axis={discovery.axis} />
                   <Sources records={discovery.sources.filter(({ id }) => entry.sourceIds.includes(id))} />
-                  {foundation && <SectionEdit section={item.id} text={entry.text} example={entry.example} busy={Boolean(busy)} onSave={(details) => command("edit-section", details)} onRevise={(note) => command("draft-system", { section: item.id, note }, data.revision, "Revising this section…")} />}
+                  {foundation && <SectionEdit section={item.id} text={entry.text} example={entry.example} purpose={item.id === "purpose" ? system : undefined} busy={Boolean(busy)} onSave={(details) => command("edit-section", details)} onRevise={(note) => command("draft-system", { section: item.id, note }, data.revision, "Revising this section…")} />}
                 </details>;
               })}
             </section><aside className="byb-chapter-aside">
@@ -250,6 +257,9 @@ export default function BuildYourBrand({ workspace, onWorkspaceUpdate, onOpenBra
       </>}
 
       {["Brand Bible", "Visual guidelines", "Vocabulary cube"].includes(currentView) && <>
+        {currentView === "Brand Bible" && system && (!system.mission || !system.manifesto) && <div className="byb-result-actions">
+          <button className="byb-outline" disabled={guiding || Boolean(busy)} onClick={() => void rewriteFromAnswers()}><Sparkles size={15} /> Rewrite from saved answers</button>
+        </div>}
         {draftReady && (approved || canApprove) && <div className="byb-result-actions">
           {approved && <div className="byb-version-toggle" aria-label="Brand version">
             <button aria-pressed={!showDraft} onClick={() => setSelectedDraft(false)}>Approved v{approved.version}</button>
@@ -261,7 +271,7 @@ export default function BuildYourBrand({ workspace, onWorkspaceUpdate, onOpenBra
           </div>}
         </div>}
         {readingSystem && readingAxis ? <>
-          {currentView === "Brand Bible" && <BibleReader system={readingSystem} axis={readingAxis} sources={readingSources || []} image={image} version={showDraft ? 0 : approved.version} onGuidelines={() => selectView("Visual guidelines")} />}
+          {currentView === "Brand Bible" && <BibleReader system={readingSystem} axis={readingAxis} belief={readingFoundation?.belief} sources={readingSources || []} image={image} version={showDraft ? 0 : approved.version} onGuidelines={() => selectView("Visual guidelines")} />}
           {currentView === "Visual guidelines" && <Guidelines system={readingSystem} axis={readingAxis} workspace={workspace} image={image} onBrand={onOpenBrand} />}
           {currentView === "Vocabulary cube" && <Cube key={`${showDraft ? "draft" : approved.version}-${readingSystem.idea}`} system={readingSystem} axis={readingAxis} foundation={readingFoundation} image={image} initialFace={showDraft ? direction?.focus : data.focus.find((item) => item.version === approved.version && item.context === "Default")?.face}
             applied={showDraft ? [] : data.focus.filter((item) => item.version === approved.version)}
@@ -284,19 +294,24 @@ function Sources({ records }: { records: BrandSourceRecord[] }) {
   </li>)}</ul> : null;
 }
 
-function SectionEdit({ section, text, example, busy, onSave, onRevise }: { section: string; text: string; example: string; busy: boolean; onSave: (details: Record<string, unknown>) => Promise<unknown>; onRevise: (note: string) => Promise<unknown> }) {
+function SectionEdit({ section, text, example, purpose, busy, onSave, onRevise }: { section: string; text: string; example: string; purpose?: Pick<BrandSystem, "mission" | "manifesto">; busy: boolean; onSave: (details: Record<string, unknown>) => Promise<unknown>; onRevise: (note: string) => Promise<unknown> }) {
   const [mode, setMode] = useState<"revise" | "edit" | "">("");
   const [content, setContent] = useState(text);
   const [sample, setSample] = useState(example);
   const [note, setNote] = useState("");
-  const save = async (event: FormEvent) => {
+  const save = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const result = mode === "edit" ? await onSave({ section, text: content, example: sample, reason: note }) : await onRevise(note);
+    const fields = new FormData(event.currentTarget);
+    const result = mode === "edit" ? await onSave({ section, text: content, example: sample, reason: note, mission: fields.get("mission"), manifesto: fields.get("manifesto") }) : await onRevise(note);
     if (result) { setMode(""); setNote(""); }
   };
   return <div className="byb-inline-edit">
     {mode ? <form onSubmit={(event) => void save(event)}>
       {mode === "edit" && <>
+        {purpose && <>
+          <label className="byb-field"><span>Mission</span><textarea name="mission" rows={2} maxLength={300} defaultValue={purpose.mission || ""} /></label>
+          <label className="byb-field"><span>Manifesto</span><textarea name="manifesto" rows={5} maxLength={1400} defaultValue={purpose.manifesto || ""} /></label>
+        </>}
         <label className="byb-field"><span>Text</span><textarea rows={4} value={content} onChange={(event) => setContent(event.target.value)} required /></label>
         <label className="byb-field"><span>Example</span><textarea rows={2} value={sample} onChange={(event) => setSample(event.target.value)} required /></label>
       </>}
@@ -307,7 +322,7 @@ function SectionEdit({ section, text, example, busy, onSave, onRevise }: { secti
   </div>;
 }
 
-interface BibleProps { system: BrandSystem; axis: BrandDiscovery["axis"]; sources: BrandSourceRecord[]; image?: string; version: number; onGuidelines: () => void }
+interface BibleProps { system: BrandSystem; axis: BrandDiscovery["axis"]; belief?: string; sources: BrandSourceRecord[]; image?: string; version: number; onGuidelines: () => void }
 
 function BibleReader(props: BibleProps) {
   const [reading, setReading] = useState(false);
@@ -322,15 +337,21 @@ function BibleReader(props: BibleProps) {
   </>;
 }
 
-function BrandBible({ system, axis, sources, image, version, onGuidelines }: BibleProps) {
+function BrandBible({ system, axis, belief, sources, image, version, onGuidelines }: BibleProps) {
   const [chapter, setChapter] = useState<typeof chapters[number]>("Foundation");
-  const narrative = system.sections.find((entry) => entry.id === "narrative");
   return <article className={`byb-bible byb-type-${system.theme.typeStyle} byb-bible-${system.theme.layout} tw:overflow-hidden tw:rounded-2xl`} style={themeStyle(system.theme)}>
     <header className="byb-bible-header tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-3"><span>{system.name}</span><span>Brand Bible · {version ? `Version ${version}` : "Draft"}</span></header>
     <section className="byb-bible-cover">
-      <div className="byb-bible-title"><h2>{system.idea}</h2>{narrative?.text && <p>{narrative.text}</p>}<a className="byb-bible-link" href="#brand-bible-chapters">Read the brand <ArrowDown size={16} /></a></div>
+      <div className="byb-bible-title">
+        <h2>{system.idea}</h2>
+        {system.mission ? <div className="byb-bible-mission"><h3>Mission</h3><p>{system.mission}</p></div> : belief && <p>{belief}</p>}
+        <a className="byb-bible-link" href={system.manifesto ? "#brand-bible-manifesto" : "#brand-bible-chapters"}>Read the brand <ArrowDown size={16} /></a>
+      </div>
       {image ? <img loading="lazy" src={image} alt="" className="byb-bible-image" /> : <div className="byb-bible-graphic" aria-hidden="true"><span>{system.name.slice(0, 1)}</span></div>}
     </section>
+    {system.manifesto && <section className="byb-bible-inner byb-bible-manifesto" id="brand-bible-manifesto">
+      <h3>Manifesto</h3><p>{system.manifesto}</p>
+    </section>}
     <div className="byb-bible-inner tw:mx-auto tw:w-full" id="brand-bible-chapters">
       <nav aria-label="Brand Bible chapters" className="byb-bible-chapters tw:flex tw:flex-wrap tw:gap-3">{chapters.map((item) => <button key={item} aria-pressed={chapter === item} onClick={() => setChapter(item)}>{chapterLabel[item]}</button>)}</nav>
       <div className="byb-bible-sections tw:grid tw:gap-8">{sectionList.filter((item) => item.group === chapter).map((item) => {

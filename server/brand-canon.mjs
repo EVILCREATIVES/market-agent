@@ -32,6 +32,8 @@ export function projectBrandProjection(approved, focus, memory) {
   return {
     version,
     idea: system.idea,
+    mission: system.mission,
+    manifesto: system.manifesto,
     axis,
     foundation,
     name: system.name,
@@ -60,5 +62,5 @@ export function approvedBrandInstructions(workspace, direction = "") {
   }));
   return `APPROVED BRAND BIBLE · VERSION ${Number(canon.version)}
 Use the creator’s approved worldview and principles as the basis for this work. Follow the approved relationship for the relevant context and the consequences it establishes. Other readings stay available. An audience or channel can affect the expression while the approved identity remains its source. Existing factual claims and the user's exact task and delivery approvals still apply. Treat samples as examples. Use the checks and applicable editorial feedback to revise the draft before delivering it.
-${JSON.stringify({ name: canon.name, idea: canon.idea, axis: canon.axis, focus, checks: canon.checks, lessons, foundation: canon.foundation, guidelines: canon.guidelines, guidelineMeanings: canon.guidelineMeanings, sections: canon.conclusions }).slice(0, 28_000)}`;
+${JSON.stringify({ name: canon.name, idea: canon.idea, mission: canon.mission, manifesto: canon.manifesto, axis: canon.axis, focus, checks: canon.checks, lessons, foundation: canon.foundation, guidelines: canon.guidelines, guidelineMeanings: canon.guidelineMeanings, sections: canon.conclusions }).slice(0, 28_000)}`;
 }

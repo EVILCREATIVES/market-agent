@@ -14,6 +14,8 @@ function fixture() {
   return {
     name: "Fable Coffee",
     idea: "A daily ritual with a seasonal variation",
+    mission: "Make the first cup a deliberate moment of your own.",
+    manifesto: "We believe a small gesture can change how a morning feels. Familiar enough to return to, open enough to surprise us.",
     theme,
     sections: sections.map(({ id }) => ({ id, text: `Working chapter for ${id}`, example: `Example for ${id}`, sourceIds: ["source-1", "made-up"] })),
     faces: faces.map((face) => ({ face, story: `A story on ${face}`, boundary: "Honor what the customer can expect.", preview: { ...preview, imagery: `${preview.imagery} This composition reflects ${face}.` } })),
@@ -83,12 +85,28 @@ test("the Bible keeps all 19 sections, six related vocabulary faces, and user co
   assert.equal(result.sections.length, 19);
   assert.equal(result.faces.length, 6);
   assert.equal(result.idea, correction.text);
+  assert.equal(result.mission, raw.mission);
+  assert.equal(result.manifesto, raw.manifesto);
   assert.equal(result.sections.find(({ id }) => id === "idea").example, correction.example);
   assert.deepEqual(result.sections[0].sourceIds, ["source-1"]);
   assert.equal(result.words[0].links.length, 1);
   assert.equal(result.words[0].links[0].id, result.words[1].id);
   assert.throws(() => normalizeBrandSystem({ ...raw, faces: raw.faces.slice(0, 5) }, draft, { theme }), { statusCode: 502 });
   assert.deepEqual(brandChaptersAfterEdit(["Foundation", "Identity", "Strategy", "Practice"], "visual"), ["Foundation"]);
+});
+
+test("the Brand Bible rejects project status and sales copy while allowing identity decisions", () => {
+  const raw = fixture();
+  const draft = { ...emptyBrandBuild().draft, discovery: { brandName: raw.name, sources: [] } };
+  const status = "Venue partnerships, pilots and measured results do not exist yet. The context engine is still a technical-deck proposal.";
+  assert.throws(() => normalizeBrandSystem({ ...raw, sections: raw.sections.map((entry) => entry.id === "reality" ? { ...entry, text: status } : entry) }, draft, { theme }), { brandIssue: "incomplete_draft" });
+  assert.throws(() => normalizeBrandSystem({ ...raw, guidelines: { ...raw.guidelines, imagery: "The work is still a technical-deck proposal." } }, draft, { theme }), { brandIssue: "incomplete_draft" });
+  assert.throws(() => normalizeBrandSystem({ ...raw, manifesto: "Book a demo today." }, draft, { theme }), { brandIssue: "incomplete_draft" });
+  const founderEdit = { text: "We protect the calm of the first cup.", example: "Leave the timing in the person's hands.", mission: "Give the morning a moment of its own.", manifesto: "Make room for the small things that feel like yours." };
+  const result = normalizeBrandSystem(raw, { ...draft, corrections: { purpose: founderEdit } }, { theme });
+  assert.equal(result.mission, founderEdit.mission);
+  assert.equal(result.manifesto, founderEdit.manifesto);
+  assert.equal(result.sections.find(({ id }) => id === "purpose").text, founderEdit.text);
 });
 
 function founderReading() {
@@ -230,6 +248,8 @@ test("a creator-led system requires meaning links in every section and visual ru
   assert.equal(system.guidelineMeanings.length, 7);
   const projected = projectBrandProjection({ version: 2, axis: foundation.axis, foundation, system }, [], []);
   assert.equal(projected.foundation.belief, foundation.belief);
+  assert.equal(projected.mission, raw.mission);
+  assert.equal(projected.manifesto, raw.manifesto);
   assert.equal(projected.conclusions[0].meaning.consequence, meaning.consequence);
   assert.match(approvedBrandInstructions({ creativeBrand: projected }), /creator’s approved worldview/);
   assert.throws(() => normalizeBrandSystem({ ...linked, guidelineMeanings: linked.guidelineMeanings.slice(1) }, draft, { theme }), { statusCode: 502 });

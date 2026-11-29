@@ -91,6 +91,8 @@ export interface BrandWord {
 export interface BrandSystem {
   name: string;
   idea: string;
+  mission?: string;
+  manifesto?: string;
   theme: BrandTheme;
   sections: BrandSection[];
   faces: BrandCubeFace[];
@@ -146,7 +148,7 @@ export interface BrandDraft {
   artDirectionId?: string;
   dirty: boolean;
   reviewed: string[];
-  corrections?: Record<string, { text: string; example: string }>;
+  corrections?: Record<string, { text: string; example: string; mission?: string; manifesto?: string }>;
   foundation?: BrandFoundation;
 }
 
