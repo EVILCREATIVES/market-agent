@@ -11,6 +11,10 @@ export default async function handler(req, res) {
     const projectId = String((req.method === "GET" ? req.query?.projectId : req.body?.projectId) || "").trim();
     return res.status(200).json(await brandBuilderRequest(account, projectId, req.method === "POST" ? req.body : {}));
   } catch (error) {
+    const action = req.body?.action;
+    if (["draft-guided", "draft-system"].includes(action) && (error.statusCode || 500) >= 500) {
+      console.warn("[brand-builder]", action, error.brandIssue || error.code || "unexpected_failure");
+    }
     return res.status(error.statusCode || 500).json({ error: error.statusCode ? error.message : "Build Your Brand could not finish that action. Your current work is saved." });
   }
 }

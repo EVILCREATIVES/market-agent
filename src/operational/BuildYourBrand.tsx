@@ -98,10 +98,12 @@ export default function BuildYourBrand({ workspace, onWorkspaceUpdate, onOpenBra
     setConnectionNeeded(false);
     try {
       const response = await apiFetch("/api/brand-builder", { method: "POST", body: JSON.stringify({ projectId: workspace.id, revision, action, ...details }) });
-      const result = await response.json();
-      if (!response.ok) {
+      const result = await response.json().catch(() => null);
+      if (!response.ok || !result) {
         if (response.status === 402) setConnectionNeeded(true);
-        throw new Error(result.error || "This change could not be saved.");
+        throw new Error(result?.error || (action === "draft-guided" || action === "draft-system"
+          ? "Brand generation was interrupted. Your answers are saved. Try again to finish your brand."
+          : "This change could not be saved."));
       }
       setData((current) => current ? { ...current, ...result } : result);
       if (result.workspacePatch && result.workspaceRevision) onWorkspaceUpdate(result.workspacePatch, result.workspaceRevision);
@@ -203,7 +205,7 @@ export default function BuildYourBrand({ workspace, onWorkspaceUpdate, onOpenBra
         {guiding && guide && guide.status !== "question" && <section className="byb-question byb-question--resume">
           <h2>{busy ? "Putting your brand together" : "Your answers are saved"}</h2>
           {!busy && <div className="byb-actions">
-            <button className="byb-primary" onClick={() => void build(data)}>Finish my brand <ArrowRight size={16} /></button>
+            <button className="byb-primary" onClick={() => void build(data)}>{error ? "Retry brand draft" : "Finish my brand"} <ArrowRight size={16} /></button>
             {system && <button className="byb-textlink" onClick={() => void command("return-to-draft")}>Cancel change</button>}
           </div>}
         </section>}

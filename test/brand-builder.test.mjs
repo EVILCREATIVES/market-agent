@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import sections from "../src/operational/brand-builder-sections.json" with { type: "json" };
 import relationships from "../src/operational/brand-relationships.json" with { type: "json" };
-import { brandChaptersAfterEdit, emptyBrandBuild, isBrandMethodOwner, normalizeBrandFoundation, normalizeBrandSystem, normalizeBrandTheme, normalizeGuidedDraft, currentBrandGuide, answerBrandQuestion } from "../server/brand-builder.mjs";
+import { brandChaptersAfterEdit, emptyBrandBuild, isBrandMethodOwner, normalizeBrandFoundation, normalizeBrandSystem, normalizeBrandTheme, normalizeGuidedDraft, currentBrandGuide, answerBrandQuestion, draftWithFeedback } from "../server/brand-builder.mjs";
 import { approvedBrandInstructions, projectBrandProjection, relevantBrandLessons, repeatedBrandFeedback } from "../server/brand-canon.mjs";
 import { readBrandBuilderSources } from "../server/agent.mjs";
 
@@ -25,6 +25,31 @@ function fixture() {
     checks: ["Is the central ritual recognizable?", "Does the variation create a sensory change?", "Is the featured blend available?"],
   };
 }
+
+test("brand generation retries a model timeout with the same saved inputs and less reasoning overhead", async (t) => {
+  const saved = { creatorAnswers: ["A project description", "The rest of the interview"] };
+  const requests = [];
+  t.mock.method(globalThis, "fetch", async (_url, init) => {
+    requests.push(JSON.parse(init.body));
+    if (requests.length === 1) throw new DOMException("Timed out", "TimeoutError");
+    return Response.json({ stop_reason: "end_turn", content: [{ type: "text", text: JSON.stringify(fixture()) }] });
+  });
+  const draft = { ...emptyBrandBuild().draft, discovery: { brandName: "Fable Coffee", sources: [] } };
+  const result = await draftWithFeedback({ system: "Write the brand", payload: saved, schema: {}, maxTokens: 6500 },
+    { ANTHROPIC_API_KEY: "mock" }, [], () => [], (value) => normalizeBrandSystem(value, draft, { theme }));
+  assert.equal(result.sections.length, 19);
+  assert.equal(result.faces.length, 6);
+  assert.equal(requests.length, 2);
+  assert.deepEqual(JSON.parse(requests[1].messages[0].content).creatorAnswers, saved.creatorAnswers);
+  assert.equal(requests[1].output_config.effort, "low");
+});
+
+test("brand generation stops after one retry if the model keeps timing out", async (t) => {
+  const fetch = t.mock.method(globalThis, "fetch", async () => { throw new DOMException("Timed out", "TimeoutError"); });
+  await assert.rejects(draftWithFeedback({ system: "Write the brand", payload: {}, schema: {}, maxTokens: 6500 },
+    { ANTHROPIC_API_KEY: "mock" }, [], () => [], (value) => value), { brandIssue: "model_timeout", statusCode: 502 });
+  assert.equal(fetch.mock.callCount(), 2);
+});
 
 test("the Bible keeps all 19 sections, six related vocabulary faces, and user corrections", () => {
   const raw = fixture();
