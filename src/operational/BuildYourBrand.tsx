@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from "react";
-import { ArrowDown, ArrowRight, ArrowUpRight, Check, CircleAlert, Compass, Eye, LoaderCircle, Maximize2, Pencil, Plus, ScrollText, Sparkles, Trash2, X } from "lucide-react";
+import { ArrowDown, ArrowRight, ArrowUpRight, Check, CircleAlert, Compass, Download, Eye, LoaderCircle, Maximize2, Pencil, Plus, ScrollText, Sparkles, Trash2, X } from "lucide-react";
 import { apiFetch } from "../auth";
 import { readBrandDraft } from "./brand-draft-read";
 import BrandVisualGuide from "./BrandVisualGuide";
@@ -9,6 +9,7 @@ import sectionList from "./brand-builder-sections.json";
 import relationships from "./brand-relationships.json";
 import type { BrandBuilderData, BrandDiscovery, BrandFace, BrandFoundation, BrandLesson, BrandMeaning, BrandMethod, BrandPreview, BrandSourceRecord, BrandSystem, BrandTheme } from "./brand-builder-types";
 import type { ProductWorkspace } from "./types";
+import type { BrandPdfKind } from "./brand-pdf";
 import "./build-your-brand.css";
 
 const views = ["Studio", "Brand Bible", "Visual guidelines", "Semantic Cube", "Memory", "Method"] as const;
@@ -193,6 +194,24 @@ export default function BuildYourBrand({ workspace, onWorkspaceUpdate, onOpenBra
     if (result) { setSelectedDraft(false); selectView("Brand Bible"); notify(`Brand Bible approved · Version ${result.approved?.version}`); }
   }
 
+  async function exportPdf(kind: BrandPdfKind) {
+    if (!readingSystem || !readingAxis || busy) return;
+    setBusy("Preparing PDF…");
+    try {
+      const version = showDraft ? 0 : approved.version;
+      const { downloadBrandPdf } = await import("./brand-pdf-download");
+      const { omitted } = await downloadBrandPdf({
+        kind, system: readingSystem, axis: readingAxis, version, foundation: readingFoundation, sources: readingSources || [],
+        focus: version ? data?.focus.filter((item) => item.version === version) : [],
+      }, workspace);
+      notify(omitted ? "PDF downloaded. It includes captions for images that could not be loaded." : "PDF downloaded.");
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "The PDF could not be downloaded.");
+    } finally {
+      setBusy("");
+    }
+  }
+
   return <div className="byb">
     <header className="byb-header"><div><h1>Build Your Brand</h1><p>{workspace.name}</p></div>
       {approved && <span className="byb-status"><Check size={14} /> Approved version {approved.version}</span>}
@@ -281,6 +300,19 @@ export default function BuildYourBrand({ workspace, onWorkspaceUpdate, onOpenBra
           </div>}
         </div>}
         {readingSystem && readingAxis ? <>
+          <div className="byb-export-row">
+            <details className="byb-export-menu">
+              <summary className="byb-outline"><Download size={15} /> Export PDF</summary>
+              <div>{([
+                [currentView === "Brand Bible" ? "bible" : currentView === "Visual guidelines" ? "guidelines" : "cube",
+                  currentView === "Visual guidelines" ? "Visual Guidelines" : currentView],
+                ["all", "Full Brand Book"],
+              ] as [BrandPdfKind, string][]).map(([kind, label]) => <button type="button" key={kind} disabled={Boolean(busy)} onClick={(event) => {
+                event.currentTarget.closest("details")?.removeAttribute("open");
+                void exportPdf(kind);
+              }}>{label}</button>)}</div>
+            </details>
+          </div>
           {currentView === "Brand Bible" && <BibleReader system={readingSystem} axis={readingAxis} belief={readingFoundation?.belief} sources={readingSources || []} image={image} version={showDraft ? 0 : approved.version} onGuidelines={() => selectView("Visual guidelines")} />}
           {currentView === "Visual guidelines" && <BrandVisualGuide system={readingSystem} workspace={workspace} approved={!showDraft} onBrand={onOpenBrand} />}
           {currentView === "Semantic Cube" && <Cube key={`${showDraft ? "draft" : approved.version}-${readingSystem.idea}`} system={readingSystem} axis={readingAxis} foundation={readingFoundation} image={image} initialFace={showDraft ? direction?.focus : data.focus.find((item) => item.version === approved.version && item.context === "Default")?.face}

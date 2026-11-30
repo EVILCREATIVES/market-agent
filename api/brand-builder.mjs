@@ -1,5 +1,6 @@
 import { requireUser } from "../server/auth.mjs";
 import { brandBuilderRequest } from "../server/brand-builder.mjs";
+import { serveBrandPdfImage } from "../server/brand-pdf-image.mjs";
 
 export const config = { maxDuration: 300 };
 
@@ -9,6 +10,7 @@ export default async function handler(req, res) {
   try {
     const account = await requireUser(req);
     const projectId = String((req.method === "GET" ? req.query?.projectId : req.body?.projectId) || "").trim();
+    if (req.method === "GET" && req.query?.mode === "pdf-image") return await serveBrandPdfImage(account, res, projectId, String(req.query?.asset || ""));
     return res.status(200).json(await brandBuilderRequest(account, projectId, req.method === "POST" ? req.body : {}));
   } catch (error) {
     const action = req.body?.action;

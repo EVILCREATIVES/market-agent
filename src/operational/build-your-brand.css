@@ -125,6 +125,13 @@
 .byb-result-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 12px; }
 .byb-result-actions > .byb-actions { margin-left: auto; }
 .byb-version-toggle { display: flex; gap: 4px; }
+.byb-export-row { display: flex; justify-content: flex-end; margin-bottom: 12px; }
+.byb-export-menu { position: relative; z-index: 2; }
+.byb-export-menu summary { list-style: none; cursor: pointer; }
+.byb-export-menu summary::-webkit-details-marker { display: none; }
+.byb-export-menu > div { position: absolute; top: calc(100% + 4px); right: 0; min-width: 190px; padding: 4px; border: 1px solid var(--byb-line); border-radius: 8px; background: var(--byb-panel); box-shadow: 0 7px 20px #2222; }
+.byb-export-menu button { display: block; width: 100%; border: 0; background: transparent; color: var(--byb-text); border-radius: 5px; text-align: left; padding: 8px 10px; }
+.byb-export-menu button:hover:not(:disabled) { background: var(--byb-quiet); }
 .byb-bible { color: var(--byb-ink); background: var(--byb-paper); border: 1px solid color-mix(in srgb, var(--byb-ink), transparent 75%); }
 .byb-bible-header { padding: 12px clamp(16px, 4vw, 42px); border-bottom: 1px solid color-mix(in srgb, var(--byb-ink), transparent 76%); font-size: 13px; font-weight: 690; }
 .byb-bible-cover { min-height: 370px; display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, .7fr); align-items: stretch; overflow: clip; }

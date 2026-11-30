@@ -21,6 +21,7 @@ import { createBrandLogoAccessUrl, getBrandLogo } from "./brand-logos.mjs";
 import { archiveProjectConversationDays, getProjectConversationMemory, pinProjectConversationNote } from "./conversation-memory.mjs";
 import { buildSectorExpertiseForUser } from "../api/agent.mjs";
 import { brandBuilderRequest } from "./brand-builder.mjs";
+import { serveBrandPdfImage } from "./brand-pdf-image.mjs";
 
 const port = Number(process.env.PORT || 8787);
 
@@ -48,6 +49,9 @@ const server = http.createServer(async (req, res) => {
       const account = await requireUser(req);
       const body = req.method === "POST" ? await readJson(req) : {};
       const projectId = String(body.projectId || requestUrl.searchParams.get("projectId") || "").trim();
+      if (req.method === "GET" && requestUrl.searchParams.get("mode") === "pdf-image") {
+        return await serveBrandPdfImage(account, res, projectId, requestUrl.searchParams.get("asset") || "");
+      }
       return json(res, 200, await brandBuilderRequest(account, projectId, body));
     } catch (error) {
       return json(res, error.statusCode || 500, { error: error.statusCode ? error.message : "Build Your Brand could not finish that action. Your current work is saved." });
