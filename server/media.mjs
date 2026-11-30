@@ -1,12 +1,14 @@
-import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { Readable } from "node:stream";
 import { get, put } from "@vercel/blob";
 import { getPool, loadApprovedBrandForProject } from "./db.mjs";
 import { approvedBrandInstructions } from "./brand-canon.mjs";
 import { getMediaBudgetSummary, getUserMediaBudgetCents, updateUserMediaBudget } from "./media-budget.mjs";
+import { assertSafeSvgMarkup } from "./svg-safety.mjs";
 
 const IMAGE_ESTIMATE_CENTS = 8;
 const VIDEO_ESTIMATE_CENTS = 110;
+const VECTOR_ESTIMATE_CENTS = 50;
 
 export async function listMediaJobs(userId, projectId, env = process.env) {
   const safeProjectId = requiredText(projectId, "Choose a project first.", 200);
@@ -35,13 +37,14 @@ export async function listMediaJobs(userId, projectId, env = process.env) {
   };
 }
 
-export async function prepareMediaJob(userId, payload, env = process.env) {
-  if (textOnlyAccess(env)) throw httpError(403, "Image and video creation require your own connected API. The demo and managed plan are text-only.");
+export async function prepareMediaJob(userId, payload, env = process.env, artwork) {
+  if (textOnlyAccess(env)) throw httpError(403, artwork ? "Connect your own image-generation API to create brand artwork." : "Image and video creation require your own connected API. The demo and managed plan are text-only.");
   const projectId = requiredText(payload?.projectId, "Choose a project first.", 200);
   const kind = payload?.kind === "video" ? "video" : payload?.kind === "image" ? "image" : "";
   if (!kind) throw httpError(400, "Choose image or video.");
+  const vector = artwork?.format === "svg";
+  if (artwork && !env.OPENAI_API_KEY && !env.GOOGLE_GENERATIVE_AI_API_KEY) throw httpError(403, "Connect your own image-generation API first.");
 
-  const workspace = { ...(payload?.workspace || {}), creativeBrand: await loadApprovedBrandForProject(userId, projectId, env) };
   const recentRuns = Array.isArray(payload?.recentRuns) ? payload.recentRuns.slice(0, 3) : [];
   const direction = String(payload?.direction || "").trim().slice(0, 1500);
   const sourceAssetId = String(payload?.sourceAssetId || "").trim().slice(0, 100);
@@ -53,34 +56,74 @@ export async function prepareMediaJob(userId, payload, env = process.env) {
     );
     if (!source.rows[0]) throw httpError(400, "The source image could not be used for this adaptation.");
   }
-  const prompt = buildMediaPrompt(kind, workspace, recentRuns, direction);
+  const prompt = artwork?.prompt || buildMediaPrompt(kind, { ...(payload?.workspace || {}), creativeBrand: await loadApprovedBrandForProject(userId, projectId, env) }, recentRuns, direction);
+  const previous = artwork && (await getPool(env).query(
+    `SELECT * FROM market_agent_media_jobs WHERE user_id = $1 AND project_id = $2
+      AND usage->'brandArtwork'->>'signature' = $3 AND usage->'brandArtwork'->>'format' = $4 ORDER BY created_at DESC LIMIT 1`,
+    [userId, projectId, artwork.signature, artwork.format],
+  )).rows[0];
+  if (previous && (!["cancelled", "failed"].includes(previous.status) || artwork.automatic && previous.status === "failed")) return { job: serializeJob(previous, env) };
+  const artworkId = artwork && createHash("sha256").update(JSON.stringify([userId, projectId, artwork.signature, artwork.format, previous?.id || ""])).digest("hex");
+  const metadata = artwork ? { brandArtwork: { signature: artwork.signature, format: artwork.format } } : {};
   const job = {
-    id: randomUUID(),
+    id: artworkId || randomUUID(),
     userId,
     projectId,
     kind,
-    title: kind === "image" ? "Campaign-ready image" : "Short campaign video",
+    title: artwork?.title || (kind === "image" ? "Campaign-ready image" : "Short campaign video"),
     prompt,
-    aspectRatio: kind === "image" ? "4:5" : "9:16",
+    aspectRatio: artwork?.aspectRatio || (kind === "image" ? "4:5" : "9:16"),
     resolution: kind === "image" ? "1K" : "720p",
     durationSeconds: kind === "video" ? 6 : null,
-    estimatedCostCents: kind === "image" ? imageEstimateCents(env, sourceAssetId) : VIDEO_ESTIMATE_CENTS,
+    estimatedCostCents: vector ? VECTOR_ESTIMATE_CENTS : kind === "image" ? imageEstimateCents(env, sourceAssetId) : VIDEO_ESTIMATE_CENTS,
     sourceAssetId,
   };
 
   const result = await getPool(env).query(
     `INSERT INTO market_agent_media_jobs
       (id, user_id, project_id, kind, title, prompt, aspect_ratio, resolution,
-       duration_seconds, estimated_cost_cents, source_asset_id)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+       duration_seconds, estimated_cost_cents, source_asset_id, usage)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb)
+     ON CONFLICT (id) DO NOTHING
      RETURNING *`,
     [job.id, job.userId, job.projectId, job.kind, job.title, job.prompt, job.aspectRatio,
-      job.resolution, job.durationSeconds, job.estimatedCostCents, job.sourceAssetId],
+      job.resolution, job.durationSeconds, job.estimatedCostCents, job.sourceAssetId, JSON.stringify(metadata)],
   );
-  return { job: serializeJob(result.rows[0], env), summary: await getMediaBudgetSummary(userId, env) };
+  const row = result.rows[0] || (await getPool(env).query("SELECT * FROM market_agent_media_jobs WHERE id=$1 AND user_id=$2", [job.id, userId])).rows[0];
+  return { job: serializeJob(row, env), summary: await getMediaBudgetSummary(userId, env) };
 }
 
-export async function approveMediaJob(userId, payload, env = process.env) {
+export async function brandArtworkJobs(userId, projectId, signatures, env = process.env) {
+  if (!signatures.length) return [];
+  await getPool(env).query(
+    `UPDATE market_agent_media_jobs SET status='failed', error='Artwork generation timed out. Retry to start a new attempt.', updated_at=NOW()
+      WHERE user_id=$1 AND project_id=$2 AND status='running' AND updated_at < NOW() - INTERVAL '10 minutes'
+        AND usage->'brandArtwork'->>'signature'=ANY($3::text[])`,
+    [userId, projectId, signatures],
+  );
+  const { rows } = await getPool(env).query(
+    `SELECT DISTINCT ON (usage->'brandArtwork'->>'signature', usage->'brandArtwork'->>'format') *
+      FROM market_agent_media_jobs WHERE user_id=$1 AND project_id=$2 AND usage->'brandArtwork'->>'signature'=ANY($3::text[])
+      ORDER BY usage->'brandArtwork'->>'signature', usage->'brandArtwork'->>'format', created_at DESC`,
+    [userId, projectId, signatures],
+  );
+  return rows.map((row) => ({ ...row.usage.brandArtwork, job: serializeJob(row, env) }));
+}
+
+export async function generateBrandArtwork(userId, payload, env, artwork, { defer = false } = {}) {
+  const { job } = await prepareMediaJob(userId, { ...payload, kind: "image" }, env, artwork);
+  if (job.status !== "awaiting_budget") return job;
+  try {
+    return (await approveMediaJob(userId, { id: job.id, approvedBudgetCents: job.estimatedCostCents }, env, { defer })).job;
+  } catch (error) {
+    const { rows: [current] } = await getPool(env).query("SELECT * FROM market_agent_media_jobs WHERE id=$1 AND user_id=$2", [job.id, userId]);
+    if (current && ["approved", "running", "complete", "failed"].includes(current.status)) return serializeJob(current, env);
+    await cancelMediaJob(userId, { id: job.id }, env).catch(() => undefined);
+    throw error;
+  }
+}
+
+export async function approveMediaJob(userId, payload, env = process.env, { defer = false } = {}) {
   if (textOnlyAccess(env)) throw httpError(403, "Image and video creation require your own connected API. The demo and managed plan are text-only.");
   const id = requiredText(payload?.id, "The media request is missing.", 100);
   const approvedBudgetCents = Number(payload?.approvedBudgetCents);
@@ -139,8 +182,25 @@ export async function approveMediaJob(userId, payload, env = process.env) {
     client.release();
   }
 
-  const job = await executeApprovedJob(row, env);
+  const job = defer ? serializeJob(row, env) : await executeApprovedJob(row, env);
   return { job, summary: await getMediaBudgetSummary(userId, env) };
+}
+
+export async function runQueuedBrandArtworkJob({ jobId, userId, projectId }, env, isStillNeeded) {
+  const { rows: [row] } = await getPool(env).query(
+    `SELECT * FROM market_agent_media_jobs WHERE id=$1 AND user_id=$2 AND project_id=$3 AND usage ? 'brandArtwork'`,
+    [jobId, userId, projectId],
+  );
+  if (row?.status !== "approved") return;
+  const configured = !textOnlyAccess(env) && (env.OPENAI_API_KEY || env.GOOGLE_GENERATIVE_AI_API_KEY);
+  if (!configured || !await isStillNeeded(row.usage.brandArtwork.signature)) {
+    await getPool(env).query("UPDATE market_agent_media_jobs SET status='cancelled', updated_at=NOW() WHERE id=$1 AND status='approved'", [row.id]);
+    return;
+  }
+  try { await executeApprovedJob(row, env); } catch (error) {
+    const { rows: [current] } = await getPool(env).query("SELECT status FROM market_agent_media_jobs WHERE id=$1", [row.id]);
+    if (current?.status === "approved") throw error;
+  }
 }
 
 function textOnlyAccess(env) {
@@ -209,6 +269,7 @@ async function executeApprovedJob(row, env) {
 }
 
 async function createImage(job, env) {
+  if (job.usage?.brandArtwork?.format === "svg") return env.OPENAI_API_KEY ? openAIImage(job, env, "svg") : createGeminiVector(job, env);
   const sourceImage = job.source_asset_id ? await loadSourceImage(job, env) : null;
   if (sourceImage && env.OPENAI_API_KEY) return openAIImageEdit(job, sourceImage, env);
   if (!env.GOOGLE_GENERATIVE_AI_API_KEY && env.OPENAI_API_KEY) return openAIImage(job, env);
@@ -225,11 +286,26 @@ async function createImage(job, env) {
   }, env);
 }
 
+async function createGeminiVector(job, env) {
+  const data = await googleInteraction({
+    model: env.GOOGLE_MODEL || "gemini-3.8-flash",
+    input: `${job.prompt}\nReturn SVG vector markup with an explicit viewBox. Use editable basic shapes, paths and fills. Leave out scripts, external assets, embedded images and prose.`,
+    response_format: { type: "text", mime_type: "application/json", schema: { type: "object", properties: { svg: { type: "string" } }, required: ["svg"] } },
+    generation_config: { max_output_tokens: 6500 },
+    store: false,
+  }, env);
+  const text = data.output_text || (data.steps || []).flatMap(({ content }) => content || []).filter((part) => part.type === "text").map(({ text }) => text).join("");
+  let svg;
+  try { svg = JSON.parse(text)?.svg; } catch { /* A truncated response must not be published as an SVG. */ }
+  if (typeof svg !== "string" || !svg.trim()) throw new Error("The vector generator did not return a usable drawing.");
+  return { steps: [{ content: [{ type: "image", data: Buffer.from(svg.trim()).toString("base64"), mime_type: "image/svg+xml" }] }], usage: data.usage || {} };
+}
+
 async function openAIImageEdit(job, sourceImage, env) {
   const form = new FormData();
   form.append("model", env.OPENAI_IMAGE_MODEL || "gpt-image-2.5-flare");
   form.append("prompt", job.prompt);
-  form.append("size", job.aspect_ratio === "4:5" || job.aspect_ratio === "9:16" ? "1024x1536" : "1024x1024");
+  form.append("size", imageSize(job.aspect_ratio));
   form.append("quality", "medium");
   form.append("output_format", "png");
   form.append("image", new Blob([sourceImage.bytes], { type: sourceImage.mimeType }), sourceImage.name);
@@ -260,16 +336,17 @@ async function loadSourceImage(job, env) {
   return { name: row.name || "source-image.png", mimeType: blob.blob.contentType || row.mime_type || "image/png", bytes: Buffer.from(await new Response(blob.stream).arrayBuffer()) };
 }
 
-async function openAIImage(job, env) {
+async function openAIImage(job, env, format = "png") {
+  const vector = format === "svg";
   const response = await fetch("https://api.openai.com/v1/images/generations", {
     method: "POST",
     headers: { Authorization: `Bearer ${env.OPENAI_API_KEY}`, "Content-Type": "application/json" },
     body: JSON.stringify({
-      model: env.OPENAI_IMAGE_MODEL || "gpt-image-2.5-flare",
+      model: vector ? env.OPENAI_VECTOR_MODEL || "gpt-image-2.6-flare" : env.OPENAI_IMAGE_MODEL || "gpt-image-2.5-flare",
       prompt: job.prompt,
-      size: job.aspect_ratio === "4:5" || job.aspect_ratio === "9:16" ? "1024x1536" : "1024x1024",
-      quality: "medium",
-      output_format: "png",
+      size: imageSize(job.aspect_ratio),
+      quality: vector ? "low" : "medium",
+      output_format: format,
       n: 1,
     }),
     signal: AbortSignal.timeout(285_000),
@@ -279,9 +356,14 @@ async function openAIImage(job, env) {
   const image = data.data?.[0];
   if (!image?.b64_json) throw new Error("Image output was not returned.");
   return {
-    steps: [{ content: [{ type: "image", data: image.b64_json, mime_type: "image/png" }] }],
+    steps: [{ content: [{ type: "image", data: image.b64_json, mime_type: vector ? "image/svg+xml" : "image/png" }] }],
     usage: data.usage || {},
   };
+}
+
+function imageSize(aspect) {
+  if (["4:5", "9:16", "2:3"].includes(aspect)) return "1024x1536";
+  return ["3:2", "16:9"].includes(aspect) ? "1536x1024" : "1024x1024";
 }
 
 async function createVideo(job, env) {
@@ -343,18 +425,26 @@ async function finalizeMedia(job, response, env) {
   const media = findMediaOutput(response, job.kind);
   if (!media) throw new Error(`${job.kind === "image" ? "Image" : "Video"} output was not returned.`);
   const { bytes, mimeType } = await mediaBytes(media, env);
-  const extension = mimeType.includes("webp") ? "webp" : mimeType.includes("jpeg") ? "jpg" : mimeType.includes("video") ? "mp4" : "png";
+  const vector = mimeType === "image/svg+xml";
+  if (vector) {
+    const markup = bytes.toString("utf8");
+    assertSafeSvgMarkup(markup);
+    if (/<\s*(?:[\w.-]+:)?image\b/i.test(markup) || !/<\s*(?:path|rect|circle|ellipse|line|polygon|polyline)\b/i.test(markup) || !/<\/svg\s*>\s*$/i.test(markup)) {
+      throw new Error("The generator did not return a complete drawing with editable vector paths.");
+    }
+  }
+  const extension = vector ? "svg" : mimeType.includes("webp") ? "webp" : mimeType.includes("jpeg") ? "jpg" : mimeType.includes("video") ? "mp4" : "png";
   const blob = await put(`market-agent-media/${job.user_id}/${job.project_id}/${job.id}.${extension}`, bytes, {
     access: "private",
     addRandomSuffix: true,
     contentType: mimeType,
     cacheControlMaxAge: 31_536_000,
   });
-  const actualCostCents = calculateActualCost(job.kind, response.usage, Number(job.estimated_cost_cents));
+  const actualCostCents = vector ? null : calculateActualCost(job.kind, response.usage, Number(job.estimated_cost_cents));
   const result = await getPool(env).query(
     `UPDATE market_agent_media_jobs
      SET status = 'complete', asset_url = $3, mime_type = $4,
-         actual_cost_cents = $5, usage = $6::jsonb, error = '', updated_at = NOW()
+         actual_cost_cents = $5, usage = $6::jsonb || usage, error = '', updated_at = NOW()
      WHERE id = $1 AND user_id = $2
      RETURNING *`,
     [job.id, job.user_id, blob.pathname, mimeType, actualCostCents, JSON.stringify(response.usage || {})],
@@ -502,6 +592,7 @@ export async function serveMediaAsset(req, res, env = process.env) {
   res.statusCode = 200;
   res.setHeader("Content-Type", blob.blob.contentType || row.mime_type || "application/octet-stream");
   res.setHeader("X-Content-Type-Options", "nosniff");
+  if (row.mime_type === "image/svg+xml") res.setHeader("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox");
   res.setHeader("Cache-Control", "private, no-cache");
   res.setHeader("ETag", blob.blob.etag);
   return Readable.fromWeb(blob.stream).pipe(res);
@@ -547,6 +638,7 @@ function providerError(status, data) {
 function safeProviderError(error) {
   const value = String(error?.message || "Media creation failed.");
   if (/api key|credential|authentication|permission/i.test(value)) return "Media creation is not fully configured for this project.";
+  if (/model.*(?:not found|not supported|not authorized|does not exist|not available)|unsupported.*output format/i.test(value)) return "The connected API does not currently support this artwork format.";
   return value.slice(0, 500);
 }
 

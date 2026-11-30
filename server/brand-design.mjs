@@ -5,6 +5,22 @@ const list = (value) => Array.isArray(value) ? value : [];
 const ruleSet = (value, keys) => Object.fromEntries(keys.map((key) => [key, text(value?.[key])]));
 const numeric = (value, min, max) => Number.isFinite(value) && value >= min && value <= max ? value : 0;
 
+export function brandArtworkCandidates(workspace, library = []) {
+  const connected = list(workspace.sourceMedia).filter((asset) => /^https:\/\//i.test(asset.url || "") && ["reuse", "adapt"].includes(asset.recommendation));
+  const uploaded = list(library).filter((asset) => asset.status === "ready" && asset.downloadable && !["replace", "archive"].includes(asset.recommendation));
+  const rank = { reuse: 0, adapt: 1, review: 2 };
+  return [
+    ...uploaded.map((asset) => ({ ...asset, source: "library", role: asset.summary })),
+    ...connected.map((asset) => ({ ...asset, source: "connected" })),
+  ].filter((asset) => asset.kind === "image" && asset.id && !/\b(?:favicon|wordmark|logo|app icon|browser icon)\b/i.test(String(asset.name).replace(/[_-]/g, " "))
+    && !/^(?:the |a |an )?(?:primary |small |brand |site )?(?:logo|favicon|app icon|wordmark)\b/i.test(asset.role || ""))
+    .sort((a, b) => Number(a.source !== "library") - Number(b.source !== "library") || (rank[a.recommendation] ?? 3) - (rank[b.recommendation] ?? 3))
+    .slice(0, 40).map(({ id, name, role, source, tags, mimeType, url }) => ({
+      id: text(id, 100), name: text(name, 160), role: text(role, 280), source, tags: list(tags).slice(0, 12),
+      mimeType: mimeType || (/\.svg(?:[?#]|$)/i.test(url || "") ? "image/svg+xml" : ""),
+    }));
+}
+
 export function brandDesignMaterials(workspace, library = []) {
   const brand = workspace.brand || {};
   const protectedFields = workspace.protectedFields || [];
@@ -18,13 +34,7 @@ export function brandDesignMaterials(workspace, library = []) {
     ...(protectedFields.includes("brand.fontFamilies") ? list(brand.fontFamilies) : []),
     ...list(brand.fontSources).map(({ family }) => family),
   ].map((family) => text(family, 100)).filter(Boolean))].slice(0, 12);
-  const references = [
-    ...list(workspace.sourceMedia).filter((asset) => /^https:\/\//i.test(asset.url || "")).map((asset) => ({ ...asset, source: "connected" })),
-    ...list(library).filter((asset) => asset.status === "ready" && asset.downloadable).map((asset) => ({ ...asset, source: "library", role: asset.summary })),
-  ].filter((asset) => asset.kind === "image" && !/favicon|wordmark|\blogo\b|\bicon\b/i.test(`${asset.name} ${asset.role}`))
-    .filter((asset) => ["reuse", "adapt"].includes(asset.recommendation) || asset.source === "library" && asset.role)
-    .sort((a, b) => Number(b.recommendation === "reuse") - Number(a.recommendation === "reuse"))
-    .slice(0, 16).map(({ id, name, role, source }) => ({ id: text(id, 100), name: text(name, 160), role: text(role, 280), source }));
+  const references = brandArtworkCandidates(workspace, library).slice(0, 16);
   const logos = list(brand.logoVariants).map(({ name, usage }) => ({ name: text(name, 120), usage }));
   if (!logos.length && brand.logoDataUrl) logos.push({ name: text(brand.logoName, 120) || "Saved brand logo", usage: "primary" });
   return { palette, fonts, typography, logos, references };
@@ -82,6 +92,7 @@ export function normalizeVisualGuide(raw, materials, theme) {
       .slice(0, 3).map((entry) => ({
         ...ruleSet(entry, ["format", "headline", "copy", "rule"]),
         layout: ["split", "poster", "editorial"].includes(entry.layout) ? entry.layout : theme.layout,
+        artworkKind: ["photo", "illustration", "vector"].includes(entry.artworkKind) ? entry.artworkKind : undefined,
         referenceId: references.some(({ id }) => id === entry.referenceId) ? entry.referenceId : "",
       })),
   };

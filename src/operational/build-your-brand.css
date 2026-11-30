@@ -216,6 +216,7 @@
 .byb-guide-study-art span + span { background: var(--byb-accent); border: 0; transform: translate(-10%, 12%); }
 .byb-guide-study--poster .byb-guide-study-art span { border-radius: 50%; }
 .byb-grid-figure { margin: 0 0 14px; }
+.byb-study-tools { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 12px; }
 .byb-grid-figure figcaption { margin-top: 5px; color: var(--byb-muted); font-size: 12px; }
 .byb-grid-specimen { display: grid; grid-template-columns: repeat(var(--guide-columns), minmax(0, 1fr)); gap: min(var(--guide-gutter), 4%); padding: 12px min(var(--guide-margin), 9%); background: var(--byb-paper); border: 1px solid var(--byb-line); }
 .byb-grid-specimen span { height: 24px; background: color-mix(in srgb, var(--byb-ink), transparent 84%); }

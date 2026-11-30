@@ -5,7 +5,7 @@ import { buildProductBrain, createRunRecord, readConnectedSourceMetadata, refine
 import { approveAssetProposal, cancelAssetProposal, deleteProjectAsset, getProjectAssetPreviewUrl, listProjectAssets, listReadyCampaignAssets, registerLinkedAsset, registerUploadedAsset, serveProjectFile } from "./assets.mjs";
 import { requireUser } from "./auth.mjs";
 import { appendRunForUser, enforceRunBudget, loadApprovedBrandForProject, loadProjectForSectorResearch, loadStateForUser, saveStateForUser, updateRunStatusForUser } from "./db.mjs";
-import { approveMediaJob, cancelMediaJob, listMediaJobs, prepareMediaJob } from "./media.mjs";
+import { approveMediaJob, cancelMediaJob, listMediaJobs, prepareMediaJob, serveMediaAsset } from "./media.mjs";
 import { cancelManagedSubscription, consumeAiUsage, createManagedSubscription, getManagedSubscriptionStatus } from "./billing.mjs";
 import { getModelUsageMeasurement } from "./model-usage.mjs";
 import {
@@ -47,9 +47,10 @@ const server = http.createServer(async (req, res) => {
   if (requestUrl.pathname === "/api/brand-builder" && ["GET", "POST"].includes(req.method)) {
     try {
       const account = await requireUser(req);
-      const body = req.method === "POST" ? await readJson(req) : {};
+      const mode = requestUrl.searchParams.get("mode");
+      const body = req.method === "POST" ? await readJson(req) : mode === "artwork" ? { action: "read-artwork", version: requestUrl.searchParams.get("version") } : {};
       const projectId = String(body.projectId || requestUrl.searchParams.get("projectId") || "").trim();
-      if (req.method === "GET" && requestUrl.searchParams.get("mode") === "pdf-image") {
+      if (req.method === "GET" && mode === "pdf-image") {
         return await serveBrandPdfImage(account, res, projectId, requestUrl.searchParams.get("asset") || "");
       }
       return json(res, 200, await brandBuilderRequest(account, projectId, body));
@@ -289,7 +290,16 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
-  if (req.method === "GET" && req.url?.startsWith("/api/media")) {
+  if (req.method === "GET" && requestUrl.pathname === "/api/media-asset") {
+    try {
+      req.query = Object.fromEntries(requestUrl.searchParams.entries());
+      return await serveMediaAsset(req, res);
+    } catch (error) {
+      return json(res, error.statusCode || 500, { error: error.message || "Media could not be opened." });
+    }
+  }
+
+  if (req.method === "GET" && requestUrl.pathname === "/api/media") {
     try {
       const { userId } = await requireUser(req);
       const url = new URL(req.url, `http://127.0.0.1:${port}`);

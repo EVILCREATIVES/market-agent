@@ -3,6 +3,8 @@ import test from "node:test";
 import relationships from "../src/operational/brand-relationships.json" with { type: "json" };
 import { brandDesignMaterials, normalizeVisualGuide, paletteUpdates, useSavedBrandColors, visualGuideIsComplete } from "../server/brand-design.mjs";
 import { completeSemanticNetwork, nodeSemantics, normalizeSemanticDepth, semanticRelation, terms } from "../server/brand-semantics.mjs";
+import { brandStudyFormat, selectStudyReferences } from "../src/operational/brand-study-artwork.mjs";
+import { generateBrandArtwork } from "../server/media.mjs";
 
 const workspace = {
   brand: {
@@ -25,7 +27,7 @@ test("the guide applies saved materials and never substitutes a guessed palette 
     { id: "library", name: "Hands on paper", kind: "image", status: "ready", downloadable: true, recommendation: "adapt", summary: "Close crop" },
     { id: "removed", kind: "image", status: "failed", downloadable: true, recommendation: "reuse" },
   ]);
-  assert.deepEqual(materials.references.map(({ id }) => id), ["hero", "library"]);
+  assert.deepEqual(materials.references.map(({ id }) => id), ["library", "hero"]);
   assert.deepEqual(materials.fonts, ["Literata"]);
   assert.deepEqual(materials.logos, [{ name: "Round mark", usage: "primary" }]);
   const theme = useSavedBrandColors({ paper: "#ffffff", ink: "#000000", accent: "#dddddd", layout: "split" }, materials.palette);
@@ -53,6 +55,40 @@ test("the guide applies saved materials and never substitutes a guessed palette 
   const badFont = { ...raw, typography: raw.typography.map((rule) => ({ ...rule, family: "An invented typeface" })) };
   assert.equal(visualGuideIsComplete(normalizeVisualGuide(badFont, materials, theme), materials), false);
   assert.deepEqual(paletteUpdates({ design: { palette: [...design.palette, { role: "secondary", value: "#867658" }] } }, workspace), { secondaryColor: "#867658" });
+});
+
+test("a study reuses suitable uploads and leaves genuinely missing formats for generation", () => {
+  const applications = [
+    { format: "Editorial cover", headline: "A quiet woodland", copy: "Early morning in the woodland", artworkKind: "photo" },
+    { format: "Woodland trail icons", headline: "Trail marker set", copy: "Woodland wayfinding", artworkKind: "vector", referenceId: "photo" },
+    { format: "Portrait card", headline: "The first visitor", copy: "A hand at the desk", artworkKind: "illustration" },
+  ];
+  const system = { design: { applications, references: [{ id: "photo", name: "Woodland photo", source: "library" }] } };
+  const candidates = [
+    { id: "photo", name: "Woodland photo", source: "library", role: "Woodland in the morning", mimeType: "image/png" },
+    { id: "web", name: "Woodland website image", source: "connected", role: "A woodland path", mimeType: "image/png" },
+  ];
+  assert.deepEqual(applications.map(brandStudyFormat), ["png", "svg", "png"]);
+  assert.deepEqual(selectStudyReferences(system, candidates).map((item) => item?.id), ["photo", undefined, undefined]);
+  const vector = { id: "icons", name: "Woodland trail icons", source: "library", role: "Wayfinding", mimeType: "image/svg+xml" };
+  assert.deepEqual(selectStudyReferences(system, [...candidates, vector]).map((item) => item?.id), ["photo", "icons", undefined]);
+});
+
+test("an existing artwork job is reused without another charge or generation", async (t) => {
+  const snapshot = { id: "ready-1", project_id: "project-1", status: "complete", kind: "image", created_at: "2026-11-30T15:00:00Z", updated_at: "2026-11-30T15:01:00Z" };
+  const fetch = t.mock.method(globalThis, "fetch", async (url, options) => {
+    assert.equal(String(url), "https://api.example.test/sql");
+    const { query, params } = JSON.parse(options.body);
+    assert.match(query, /usage->'brandArtwork'->>'signature'/);
+    assert.deepEqual(params, ["person-1", "project-1", "same-study", "svg"]);
+    return Response.json({ fields: Object.keys(snapshot).map((name) => ({ name, dataTypeID: 25 })), rows: [Object.values(snapshot)], rowCount: 1 });
+  });
+  const job = await generateBrandArtwork("person-1", { projectId: "project-1" }, {
+    DATABASE_URL: "postgresql://test:test@artwork-test.example.test/test",
+    MARKET_AGENT_MEDIA_BILLING_OWNER: "user", OPENAI_API_KEY: "mock",
+  }, { signature: "same-study", format: "svg", prompt: "draw the heading ornament", automatic: true });
+  assert.equal(job.id, "ready-1");
+  assert.equal(fetch.mock.callCount(), 1);
 });
 
 test("the six faces require a single connected network of words and signs", () => {

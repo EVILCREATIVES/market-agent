@@ -1,9 +1,10 @@
 import { useEffect, useState, type CSSProperties } from "react";
-import { ArrowUpRight } from "lucide-react";
+import { ArrowUpRight, Download, RotateCcw } from "lucide-react";
 import { apiFetch } from "../auth";
 import type { BrandReference, BrandSystem, PaletteRole } from "./brand-builder-types";
 import type { ProductWorkspace } from "./types";
 import { colorDirection, contrastRatio, figmaReferences, paletteLabels, proposedSpec, publicationPalette } from "./brand-publication";
+import type { ArtworkFormat, BrandArtwork, GeneratedArtwork } from "./brand-artwork";
 
 const paletteRoles: Record<PaletteRole, { label: string; key: keyof ProductWorkspace["brand"] }> = {
   primary: { label: "Primary", key: "primaryColor" },
@@ -14,26 +15,6 @@ const paletteRoles: Record<PaletteRole, { label: string; key: keyof ProductWorks
 };
 const logoUse = { primary: "Primary mark", email: "Email", light: "Light backgrounds", dark: "Dark backgrounds", icon: "Icon", other: "Additional mark" };
 const paletteStatus = { confirmed: "Confirmed", saved: "Source material", proposed: "Proposed" };
-
-function useReferenceUrls(references: BrandReference[] | undefined, workspace: ProductWorkspace) {
-  const [libraryUrls, setLibraryUrls] = useState<Record<string, string>>({});
-  useEffect(() => {
-    const controller = new AbortController();
-    setLibraryUrls({});
-    for (const reference of references || []) {
-      if (reference.source !== "library") continue;
-      void apiFetch(`/api/project-asset?id=${encodeURIComponent(reference.id)}&mode=preview-url`, { signal: controller.signal })
-        .then(async (response) => {
-          if (!response.ok) return;
-          const { url } = await response.json();
-          if (!controller.signal.aborted && /^https?:\/\//i.test(url)) setLibraryUrls((current) => ({ ...current, [reference.id]: url }));
-        }).catch(() => undefined);
-    }
-    return () => controller.abort();
-  }, [references, workspace.id]);
-  return (reference: BrandReference) => reference.source === "library" ? libraryUrls[reference.id]
-    : workspace.sourceMedia.find(({ id, url }) => id === reference.id && /^https:\/\//i.test(url))?.url;
-}
 
 export function useSpecimenFonts(system: BrandSystem, brand: ProductWorkspace["brand"]) {
   const [families, setFamilies] = useState<Record<string, string>>({});
@@ -113,11 +94,15 @@ function DeckPreviews({ projectId, sources }: Pick<ProductWorkspace, "sources"> 
   </div></section> : null;
 }
 
-export default function BrandVisualGuide({ system, workspace, onBrand }: { system: BrandSystem; workspace: ProductWorkspace; onBrand: () => void }) {
+export default function BrandVisualGuide({ system, workspace, onBrand, artwork, urlFor, generated, generating, artworkStatus, onGenerate }: {
+  system: BrandSystem; workspace: ProductWorkspace; onBrand: () => void; artwork?: BrandArtwork;
+  urlFor: (reference: BrandReference) => string | undefined; generated: GeneratedArtwork[]; generating: boolean;
+  artworkStatus: string;
+  onGenerate: (index: number, format: ArtworkFormat) => Promise<void>;
+}) {
   const { brand } = workspace;
   const design = system.design;
-  const references = design?.references || [];
-  const urlFor = useReferenceUrls(design?.references, workspace);
+  const references = artwork?.references || design?.references || [];
   const fontFamilies = useSpecimenFonts(system, brand);
   const logos = brand.logoVariants.length ? brand.logoVariants : brand.logoDataUrl
     ? [{ id: "legacy", url: brand.logoDataUrl, name: brand.logoName || system.name, usage: "primary" as const }] : [];
@@ -185,14 +170,14 @@ export default function BrandVisualGuide({ system, workspace, onBrand }: { syste
     <section className="byb-guide-card" id="byb-guide-photo"><h3>Photography and imagery</h3>
       {design ? <>
         <Rules entries={[["Subject", design.photography.subject], ["Lighting", design.photography.lighting], ["Framing", design.photography.framing], ["Treatment", design.photography.treatment], ["Avoid", design.photography.avoid]]} />
-        {references.length ? <div className="byb-reference-grid">{references.map((reference) => {
+      </> : <p>{system.guidelines.imagery}</p>}
+      {references.length ? <div className="byb-reference-grid">{references.map((reference) => {
           const url = urlFor(reference);
           return <figure key={reference.id} id={`byb-reference-${reference.id}`}>
             {url && <img src={url} alt={reference.name} loading="lazy" referrerPolicy="no-referrer" />}
             <figcaption><strong>{reference.name}</strong><p>{reference.observation}</p></figcaption>
           </figure>;
-        })}</div> : <p>Use these rules as a shooting brief. Add a reference image to Brand or the Content Library to include it in the guide.</p>}
-      </> : <p>{system.guidelines.imagery}</p>}
+        })}</div> : null}
     </section>
     <DeckPreviews projectId={workspace.id} sources={workspace.sources} />
     {design && <>
@@ -202,8 +187,9 @@ export default function BrandVisualGuide({ system, workspace, onBrand }: { syste
         <Rules entries={[[proposedSpec.test(design.composition.grid) ? "Layout settings to test" : "Grid", design.composition.grid], ["Spacing", design.composition.spacing], ["Hierarchy", design.composition.hierarchy], ["Graphic elements", design.composition.graphics], [proposedSpec.test(design.motion.timing) ? "Motion timing to test" : "Motion timing", design.motion.timing], ["Transitions", design.motion.transition], ["Motion to avoid", design.motion.avoid]]} />
       </section>
       <section className="byb-guide-card" id="byb-guide-applications"><h3>Application studies</h3>
-        <div className="byb-application-grid">{design.applications.map((application) => {
-          const reference = references.find(({ id }) => id === application.referenceId);
+        {artworkStatus && <p role="status">{artworkStatus}</p>}
+        <div className="byb-application-grid">{design.applications.map((application, index) => {
+          const reference = artwork?.applicationImages[index] || references.find(({ id }) => id === application.referenceId);
           const url = reference && urlFor(reference);
           const dark = application.layout === "poster" && Boolean(darkLogo);
           const logo = dark ? darkLogo : lightLogo;
@@ -214,7 +200,18 @@ export default function BrandVisualGuide({ system, workspace, onBrand }: { syste
               {url ? <img className="byb-guide-study-photo" src={url} alt={reference?.name} loading="lazy" referrerPolicy="no-referrer" />
                 : <div className="byb-guide-study-photo byb-guide-study-art" aria-hidden="true"><span /><span /></div>}
             </div>
-            <figcaption><strong>{application.format}</strong>{!url && <small>Placeholder artwork</small>}<p>{application.rule}</p>{reference && <a href={`#byb-reference-${reference.id}`}>View the image reference</a>}</figcaption>
+            <figcaption><strong>{application.format}</strong>{!url && !reference && <small>Placeholder artwork</small>}
+              <p>{application.rule}</p>{reference && <a href={`#byb-reference-${reference.id}`}>{reference.source === "generated" ? "Generated artwork" : "View the image reference"}</a>}
+              {generated.some((item) => item.index === index) && <div className="byb-study-tools">{generated.filter((item) => item.index === index).map(({ format, job }) => {
+                const label = format === "svg" ? "SVG" : "image";
+                if (job.status === "complete" && job.assetUrl) return <a key={format} className="byb-outline" href={job.assetUrl} download={`${application.format}.${format}`}><Download size={13} /> Download {label}</a>;
+                if (["approved", "running"].includes(job.status)) return <small key={format} role="status">Generating {label}…</small>;
+                return job.status === "failed" && !reference ? <button type="button" key={format} className="byb-outline" disabled={generating} onClick={() => void onGenerate(index, format)}>
+                  <RotateCcw size={13} /> Retry {label}
+                </button> : null;
+              })}</div>}
+              {generated.filter((item) => item.index === index && item.job.status === "failed").map(({ format, job }) => <p key={format} role="status">{job.error || "Artwork generation failed. Try again."}</p>)}
+            </figcaption>
           </figure>;
         })}</div>
       </section>

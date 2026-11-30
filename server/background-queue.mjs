@@ -18,7 +18,7 @@ export function backgroundWakePlan(wake, now = Date.now()) {
   return {
     payload,
     delaySeconds,
-    retentionSeconds: Math.max(60, Math.min(MAX_QUEUE_DELAY_SECONDS, delaySeconds + 300)),
+    retentionSeconds: payload.type === "brand-artwork" ? 86_400 : Math.max(60, Math.min(MAX_QUEUE_DELAY_SECONDS, delaySeconds + 300)),
     idempotencyKey: createHash("sha256").update(identity).digest("hex"),
   };
 }

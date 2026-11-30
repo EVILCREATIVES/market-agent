@@ -11,6 +11,7 @@ import type { BrandBuilderData, BrandDiscovery, BrandFace, BrandFoundation, Bran
 import type { ProductWorkspace } from "./types";
 import type { BrandPdfKind } from "./brand-pdf";
 import { bibleChapterCopy, brandSourceUrl, faceTitle, publicationEditor, publicationPalette, readableInk } from "./brand-publication";
+import { selectBrandArtwork, useBrandArtwork, type ArtworkFormat } from "./brand-artwork";
 import "./build-your-brand.css";
 
 const views = ["Studio", "Brand Bible", "Visual guidelines", "Semantic Cube", "Memory", "Method"] as const;
@@ -68,6 +69,8 @@ export default function BuildYourBrand({ workspace, onWorkspaceUpdate, onOpenBra
   const [answer, setAnswer] = useState("");
   const answerField = useRef<HTMLTextAreaElement>(null);
   const [busy, setBusy] = useState("");
+  const [artworkStatus, setArtworkStatus] = useState("");
+  const fillingArtwork = useRef<Promise<unknown> | null>(null);
   const [error, setError] = useState("");
   const [connectionNeeded, setConnectionNeeded] = useState(false);
   const [chapter, setChapter] = useState<typeof chapters[number]>("Foundation");
@@ -140,11 +143,32 @@ export default function BuildYourBrand({ workspace, onWorkspaceUpdate, onOpenBra
   const readingAxis = showDraft ? discovery?.axis : approved.axis;
   const readingSources = showDraft ? discovery?.sources : approved.sources;
   const readingFoundation = showDraft ? foundation : approved.foundation;
+  const readingVersion = showDraft ? 0 : approved.version;
+  const { artwork, urlFor, generated, refreshArtwork } = useBrandArtwork(readingSystem, workspace, readingVersion);
   const draftReady = Boolean(system && data?.draft.dirty);
   const canApprove = draftReady && showDraft && Boolean(foundation);
-  const image = workspace.sourceMedia.find((item) => item.kind === "image" && item.recommendation === "reuse" && !/logo|icon|favicon/i.test(`${item.name} ${item.role}`) && /^https?:\/\//i.test(item.url))?.url;
+  const image = artwork?.cover ? urlFor(artwork.cover) : workspace.sourceMedia.find((item) => item.kind === "image" && item.recommendation === "reuse" && !/logo|icon|favicon/i.test(`${item.name} ${item.role}`) && /^https?:\/\//i.test(item.url))?.url;
   const availableViews = views.filter((item) => item === "Studio" || (item === "Method" ? data?.canEditMethods : system || approved));
   const currentView = availableViews.includes(view) ? view : "Studio";
+  const isPublication = currentView === "Brand Bible" || currentView === "Visual guidelines";
+  const hasStudies = Boolean(readingSystem?.design?.applications.length);
+
+  useEffect(() => {
+    if (!isPublication || !hasStudies || data?.revision === undefined) return;
+    const controller = new AbortController();
+    setArtworkStatus("");
+    const scheduled = apiFetch("/api/brand-builder", { method: "POST", signal: controller.signal, body: JSON.stringify({
+      action: "fill-artwork", projectId: workspace.id, revision: data.revision, version: readingVersion,
+    }) }).then(async (response) => {
+      const result = await response.json();
+      if (!controller.signal.aborted) {
+        setArtworkStatus(response.ok ? result.issue || "" : result.error || "Could not start artwork generation.");
+        await refreshArtwork(controller.signal);
+      }
+    }).catch(() => { if (!controller.signal.aborted) setArtworkStatus("Artwork status could not be refreshed."); });
+    fillingArtwork.current = scheduled;
+    return () => { controller.abort(); if (fillingArtwork.current === scheduled) fillingArtwork.current = null; };
+  }, [isPublication, data?.revision, hasStudies, readingVersion, refreshArtwork, workspace.id]);
 
   function selectView(next: View) {
     setView(next);
@@ -192,13 +216,43 @@ export default function BuildYourBrand({ workspace, onWorkspaceUpdate, onOpenBra
     if (!readingSystem || !readingAxis || busy) return;
     setBusy("Preparing PDF…");
     try {
-      const version = showDraft ? 0 : approved.version;
       const { downloadBrandPdf } = await import("./brand-pdf-download");
-      const { omitted } = await downloadBrandPdf({ kind, system: readingSystem, version, foundation: readingFoundation, sources: readingSources || [] }, workspace);
-      notify(omitted ? "PDF downloaded. It includes captions for images that could not be loaded." : "PDF downloaded.");
+      await fillingArtwork.current;
+      let latest = await refreshArtwork(AbortSignal.timeout(6000)).catch(() => undefined);
+      const inProgress = () => latest?.generated?.some(({ job }) => ["approved", "running"].includes(job.status));
+      const waitUntil = Date.now() + 180_000;
+      while (inProgress() && Date.now() < waitUntil) {
+        setBusy("Waiting for artwork to finish…");
+        await new Promise((resolve) => window.setTimeout(resolve, 4500));
+        latest = await refreshArtwork(AbortSignal.timeout(6000)).catch(() => latest);
+      }
+      const selected = latest ? selectBrandArtwork(readingSystem, latest) : artwork || undefined;
+      const { omitted } = await downloadBrandPdf({ kind, system: readingSystem, version: readingVersion, foundation: readingFoundation, sources: readingSources || [] }, workspace, selected);
+      notify(inProgress() ? "PDF downloaded with the artwork available so far. Some studies are still being generated."
+        : omitted ? "PDF downloaded. It includes captions for images that could not be loaded." : "PDF downloaded.");
     } catch (error) {
       notify(error instanceof Error ? error.message : "The PDF could not be downloaded.");
     } finally {
+      setBusy("");
+    }
+  }
+
+  async function createArtwork(index: number, format: ArtworkFormat) {
+    if (!data || busy) return;
+    setBusy(format === "svg" ? "Generating vector artwork…" : "Generating study artwork…");
+    const source = artwork?.applicationImages[index];
+    try {
+      const response = await apiFetch("/api/brand-builder", { method: "POST", body: JSON.stringify({
+        action: "generate-artwork", projectId: workspace.id, revision: data.revision, version: readingVersion,
+        index, format, sourceAssetId: source?.source === "library" ? source.id : "",
+      }) });
+      const result = await response.json();
+      if (!response.ok || result.job?.status === "failed") throw new Error(result.job?.error || result.error || "The artwork could not be generated.");
+      notify(result.job?.status === "complete" ? "Artwork created and placed in the study." : "Artwork is being created.");
+    } catch (cause) {
+      notify(cause instanceof Error ? cause.message : "The artwork could not be generated.");
+    } finally {
+      await refreshArtwork(AbortSignal.timeout(6000)).catch(() => undefined);
       setBusy("");
     }
   }
@@ -304,7 +358,8 @@ export default function BuildYourBrand({ workspace, onWorkspaceUpdate, onOpenBra
             </details>
           </div>}
           {currentView === "Brand Bible" && <BibleReader system={readingSystem} workspace={workspace} belief={readingFoundation?.belief} sources={readingSources || []} image={image} version={showDraft ? 0 : approved.version} onGuidelines={() => selectView("Visual guidelines")} />}
-          {currentView === "Visual guidelines" && <BrandVisualGuide system={readingSystem} workspace={workspace} onBrand={onOpenBrand} />}
+          {currentView === "Visual guidelines" && <BrandVisualGuide system={readingSystem} workspace={workspace} onBrand={onOpenBrand}
+            artwork={artwork || undefined} urlFor={urlFor} generated={generated} generating={Boolean(busy)} artworkStatus={artworkStatus} onGenerate={createArtwork} />}
           {currentView === "Semantic Cube" && <Cube key={`${showDraft ? "draft" : approved.version}-${readingSystem.idea}`} system={readingSystem} axis={readingAxis} foundation={readingFoundation} image={image} initialFace={showDraft ? direction?.focus : data.focus.find((item) => item.version === approved.version && item.context === "Default")?.face}
             applied={showDraft ? [] : data.focus.filter((item) => item.version === approved.version)}
             editable={!showDraft} busy={Boolean(busy)} onApply={(face, context, reason) => command("focus", { face, context, reason, version: approved?.version })} />}

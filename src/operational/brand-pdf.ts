@@ -2,6 +2,7 @@ import fontkit, { type Font } from "@pdf-lib/fontkit";
 import { PDFDocument, PDFString, StandardFonts, rgb, type PDFFont, type PDFImage, type PDFPage, type RGB } from "pdf-lib";
 import sections from "./brand-builder-sections.json" with { type: "json" };
 import type { BrandFoundation, BrandSourceRecord, BrandSystem, BrandVisualSystem, PaletteRole } from "./brand-builder-types";
+import type { BrandArtwork } from "./brand-artwork";
 import { bibleChapterCopy, brandSourceUrl, colorDirection, contrastRatio, paletteLabels, proposedSpec, publicationCopy, publicationEditor, publicationPalette } from "./brand-publication.ts";
 
 export const brandPdfTitles = { bible: "Brand Bible", guidelines: "Visual Guidelines", all: "Brand Book" } as const;
@@ -21,6 +22,7 @@ export interface BrandPdfInput {
   fonts?: Map<string, PdfBrandFont>;
   coverImageId?: string;
   deckPreviews?: { id: string; label: string; url: string }[];
+  artwork?: BrandArtwork;
 }
 
 const width = 612;
@@ -90,7 +92,7 @@ export async function createBrandPdf(input: BrandPdfInput, rasterText?: RasterTe
 
   const edition = version ? "Approved version " + version : "Draft";
   const primaryLogo = input.logos?.find((item) => item.use === "Primary") || input.logos?.[0];
-  const photography = system.design?.references || [];
+  const photography = input.artwork?.references || system.design?.references || [];
   const photoAt = (id?: string) => id ? embedded.get("photo:" + id) : undefined;
   const coverPhoto = photoAt(input.coverImageId) || photography.map(({ id }) => photoAt(id)).find(Boolean);
   const coverDeck = input.deckPreviews?.find(({ id }) => embedded.has(id));
@@ -389,7 +391,8 @@ export async function createBrandPdf(input: BrandPdfInput, rasterText?: RasterTe
     const logo = mark && embedded.get("logo:" + mark.id);
     const background = darkMark ? ink : paper;
     const foreground = darkMark ? paper : ink;
-    const artwork = photoAt(study.referenceId) || (!study.referenceId ? coverPhoto : undefined);
+    const selected = input.artwork?.applicationImages[index];
+    const artwork = input.artwork ? photoAt(selected?.id) : photoAt(study.referenceId) || (!study.referenceId ? coverPhoto : undefined);
     const contentWidth = measure - outer * 2;
     const textColumns = Math.min(count - 1, Math.ceil(count * .57));
     const textWidthOnGrid = poster ? contentWidth : textColumns * column + (textColumns - 1) * gutter;
@@ -441,7 +444,7 @@ export async function createBrandPdf(input: BrandPdfInput, rasterText?: RasterTe
       }
     }
     cursor = floor - 6;
-    await copy(artwork ? "Application study · project imagery" : "Application study · placeholder artwork", { size: 8.5, role: "Caption" });
+    await copy(artwork ? selected?.source === "generated" ? "Application study · generated artwork" : "Application study · project imagery" : "Application study · placeholder artwork", { size: 8.5, role: "Caption" });
     if (showText && !bodyInside) await copy(study.copy);
     await copy(firstUse(study.rule), { after: 15 });
   }

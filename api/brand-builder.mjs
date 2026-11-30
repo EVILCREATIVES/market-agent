@@ -11,7 +11,8 @@ export default async function handler(req, res) {
     const account = await requireUser(req);
     const projectId = String((req.method === "GET" ? req.query?.projectId : req.body?.projectId) || "").trim();
     if (req.method === "GET" && req.query?.mode === "pdf-image") return await serveBrandPdfImage(account, res, projectId, String(req.query?.asset || ""));
-    return res.status(200).json(await brandBuilderRequest(account, projectId, req.method === "POST" ? req.body : {}));
+    const body = req.method === "POST" ? req.body : req.query?.mode === "artwork" ? { action: "read-artwork", version: req.query?.version } : {};
+    return res.status(200).json(await brandBuilderRequest(account, projectId, body));
   } catch (error) {
     const action = req.body?.action;
     if ((req.method === "GET" || ["draft-guided", "draft-system"].includes(action)) && (error.statusCode || 500) >= 500) {

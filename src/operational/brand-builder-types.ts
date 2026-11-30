@@ -98,8 +98,9 @@ export type PaletteRole = "primary" | "secondary" | "accent" | "paper" | "ink";
 export interface BrandReference {
   id: string;
   name: string;
-  source: "connected" | "library";
+  source: "connected" | "library" | "generated";
   observation: string;
+  url?: string;
 }
 
 export interface BrandVisualSystem {
@@ -112,7 +113,7 @@ export interface BrandVisualSystem {
   references: BrandReference[];
   composition: { grid: string; spacing: string; hierarchy: string; graphics: string; columns: number; gutter: number; margin: number };
   motion: { timing: string; transition: string; avoid: string };
-  applications: { format: string; headline: string; copy: string; rule: string; layout: BrandLayout; referenceId: string }[];
+  applications: { format: string; headline: string; copy: string; rule: string; layout: BrandLayout; referenceId: string; artworkKind?: "photo" | "illustration" | "vector" }[];
 }
 
 export interface BrandSystem {

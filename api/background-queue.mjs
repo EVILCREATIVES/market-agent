@@ -2,6 +2,7 @@ import { QueueClient } from "@vercel/queue";
 import { enqueueBackgroundWakes, nextDailyRoutineAt } from "../server/background-queue.mjs";
 import { runScheduledDeliveryJob } from "../server/delivery.mjs";
 import { runAutonomyCycleForProject } from "../server/autonomy.mjs";
+import { runBrandArtworkWake } from "../server/brand-builder.mjs";
 
 export const config = { maxDuration: 300 };
 
@@ -37,6 +38,11 @@ export default handleNodeCallback(async (message) => {
     if (result?.enabled !== false) {
       await enqueueBackgroundWakes([{ type: "autonomy", userId, projectId, scheduledAt: nextDailyRoutineAt(result?.schedule || { lastRunAt: result?.ranAt }) }]);
     }
+    return;
+  }
+
+  if (type === "brand-artwork") {
+    await runBrandArtworkWake(message);
     return;
   }
 
