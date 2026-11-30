@@ -4,6 +4,8 @@ import relationships from "../src/operational/brand-relationships.json" with { t
 import { brandDesignMaterials, normalizeVisualGuide, paletteUpdates, useSavedBrandColors, visualGuideIsComplete } from "../server/brand-design.mjs";
 import { completeSemanticNetwork, nodeSemantics, normalizeSemanticDepth, semanticRelation, terms } from "../server/brand-semantics.mjs";
 import { brandStudyFormat, selectStudyReferences } from "../src/operational/brand-study-artwork.mjs";
+import { publicationLogos } from "../src/operational/brand-publication-logo.mjs";
+import { missingArtworkSlots } from "../server/brand-builder.mjs";
 import { generateBrandArtwork } from "../server/media.mjs";
 
 const workspace = {
@@ -72,6 +74,26 @@ test("a study reuses suitable uploads and leaves genuinely missing formats for g
   assert.deepEqual(selectStudyReferences(system, candidates).map((item) => item?.id), ["photo", undefined, undefined]);
   const vector = { id: "icons", name: "Woodland trail icons", source: "library", role: "Wayfinding", mimeType: "image/svg+xml" };
   assert.deepEqual(selectStudyReferences(system, [...candidates, vector]).map((item) => item?.id), ["photo", "icons", undefined]);
+});
+
+test("older guides get photo and logo slots only when the project has no suitable assets", () => {
+  const system = { name: "North Studio", idea: "Document the process", theme: { direction: "Editorial" }, guidelines: { imagery: "Close portraits" } };
+  const project = { name: system.name, brand: {} };
+  const photo = { id: "photo", name: "Studio portrait.jpg", kind: "image", mimeType: "image/jpeg", status: "failed", sourceKind: "upload", downloadable: true };
+  const logo = { ...photo, id: "logo", name: "North_Studio_Wordmark.svg", mimeType: "image/svg+xml" };
+  const favicon = { ...logo, id: "icon", name: "North_Studio_Logo_Favicon.svg" };
+  const missing = missingArtworkSlots(system, project, [favicon]);
+  assert.equal(missing.filter(({ format }) => format === "png").length, 1);
+  assert.equal(new Set(missing.filter(({ format }) => format === "svg").map(({ signature }) => signature)).size, 3);
+  assert.deepEqual(missingArtworkSlots(system, project, [photo, logo]), []);
+  assert.deepEqual(missingArtworkSlots(system, project, [logo]).map(({ format }) => format), ["png"]);
+  const brand = { logoDataUrl: "https://example.test/legacy.png", logoVariants: [
+    { id: "email", usage: "email", url: "https://example.test/email.png" },
+    { id: "primary", usage: "primary", url: "/api/brand-logo?token=example" },
+  ] };
+  assert.equal(publicationLogos(brand)[0].id, "primary");
+  assert.equal(publicationLogos({ ...brand, logoVariants: brand.logoVariants.slice(0, 1) })[0].url, brand.logoDataUrl);
+  assert.deepEqual(missingArtworkSlots(system, { ...project, brand }, [photo]), []);
 });
 
 test("an existing artwork job is reused without another charge or generation", async (t) => {

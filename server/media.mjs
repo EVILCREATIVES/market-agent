@@ -269,7 +269,18 @@ async function executeApprovedJob(row, env) {
 }
 
 async function createImage(job, env) {
-  if (job.usage?.brandArtwork?.format === "svg") return env.OPENAI_API_KEY ? openAIImage(job, env, "svg") : createGeminiVector(job, env);
+  if (job.usage?.brandArtwork?.format === "svg") {
+    if (env.OPENAI_API_KEY) {
+      try {
+        return await openAIImage(job, env, "svg");
+      } catch (error) {
+        if (![400, 403, 404].includes(error.providerStatus)
+          || !/\b(?:svg|(?:vector|image) model|output.format|model_not_found|gpt-image-[\d.]+[-\w]*)\b/i.test(error.message)) throw error;
+        if (!env.GOOGLE_GENERATIVE_AI_API_KEY) return createOpenAIVector(job, env);
+      }
+    }
+    return createGeminiVector(job, env);
+  }
   const sourceImage = job.source_asset_id ? await loadSourceImage(job, env) : null;
   if (sourceImage && env.OPENAI_API_KEY) return openAIImageEdit(job, sourceImage, env);
   if (!env.GOOGLE_GENERATIVE_AI_API_KEY && env.OPENAI_API_KEY) return openAIImage(job, env);
@@ -286,19 +297,46 @@ async function createImage(job, env) {
   }, env);
 }
 
+const vectorSchema = { type: "object", properties: { svg: { type: "string" } }, required: ["svg"], additionalProperties: false };
+const vectorInstruction = "Return a standalone SVG with a viewBox, editable shapes and paths. Omit prose, scripts, external assets and embedded images.";
+
 async function createGeminiVector(job, env) {
   const data = await googleInteraction({
     model: env.GOOGLE_MODEL || "gemini-3.8-flash",
-    input: `${job.prompt}\nReturn SVG vector markup with an explicit viewBox. Use editable basic shapes, paths and fills. Leave out scripts, external assets, embedded images and prose.`,
-    response_format: { type: "text", mime_type: "application/json", schema: { type: "object", properties: { svg: { type: "string" } }, required: ["svg"] } },
+    input: `${job.prompt}\n${vectorInstruction}`,
+    response_format: { type: "text", mime_type: "application/json", schema: vectorSchema },
     generation_config: { max_output_tokens: 6500 },
     store: false,
   }, env);
   const text = data.output_text || (data.steps || []).flatMap(({ content }) => content || []).filter((part) => part.type === "text").map(({ text }) => text).join("");
+  return vectorOutput(text, data.usage);
+}
+
+async function createOpenAIVector(job, env) {
+  const response = await fetch("https://api.openai.com/v1/responses", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${env.OPENAI_API_KEY}`, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      model: env.OPENAI_MODEL || env.AI_MODEL || "gpt-6.1-terra",
+      instructions: vectorInstruction,
+      input: job.prompt,
+      max_output_tokens: 6500,
+      text: { format: { type: "json_schema", name: "vector_drawing", strict: true, schema: vectorSchema } },
+      store: false,
+    }),
+    signal: AbortSignal.timeout(120_000),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw providerError(response.status, data);
+  const text = (data.output || []).flatMap(({ content }) => content || []).filter((part) => part.type === "output_text").map(({ text }) => text).join("");
+  return vectorOutput(text, data.usage);
+}
+
+function vectorOutput(text, usage) {
   let svg;
   try { svg = JSON.parse(text)?.svg; } catch { /* A truncated response must not be published as an SVG. */ }
   if (typeof svg !== "string" || !svg.trim()) throw new Error("The vector generator did not return a usable drawing.");
-  return { steps: [{ content: [{ type: "image", data: Buffer.from(svg.trim()).toString("base64"), mime_type: "image/svg+xml" }] }], usage: data.usage || {} };
+  return { steps: [{ content: [{ type: "image", data: Buffer.from(svg.trim()).toString("base64"), mime_type: "image/svg+xml" }] }], usage: usage || {} };
 }
 
 async function openAIImageEdit(job, sourceImage, env) {
@@ -458,6 +496,7 @@ function findMediaOutput(response, kind) {
       if (content?.type === kind && (content.data || content.uri)) return content;
     }
   }
+  if (kind === "image" && response?.output_image?.data) return response.output_image;
   return null;
 }
 
@@ -631,6 +670,7 @@ function requiredText(value, message, maxLength) {
 function providerError(status, data) {
   const message = data?.error?.message || data?.message || "Media creation failed.";
   const error = new Error(String(message).slice(0, 500));
+  error.providerStatus = status;
   error.statusCode = status >= 400 && status < 500 ? 400 : 502;
   return error;
 }

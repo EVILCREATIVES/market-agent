@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { PDFDocument } from "pdf-lib";
+import { PDFDocument, PDFName } from "pdf-lib";
 import sections from "../src/operational/brand-builder-sections.json" with { type: "json" };
 import relationships from "../src/operational/brand-relationships.json" with { type: "json" };
 import { brandPdfTitles, createBrandPdf } from "../src/operational/brand-pdf.ts";
@@ -40,6 +40,23 @@ test("the PDFs export the Bible and guide without a separate methodology documen
   assert.ok(pageCounts.guidelines >= 2);
   assert.ok(pageCounts.all >= pageCounts.bible);
   assert.ok(pageCounts.all < pageCounts.bible + pageCounts.guidelines + 2);
+});
+
+test("an older guide embeds its supplied logo and photography even without structured design rules", async () => {
+  const pixel = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a1yoAAAAASUVORK5CYII=", "base64");
+  const reference = { id: "portrait", name: "Studio portrait", source: "library", observation: "Use natural light." };
+  const bytes = await createBrandPdf({
+    ...input,
+    kind: "guidelines",
+    logos: [{ id: "logo", name: "Supplied mark", use: "Primary" }],
+    images: new Map([["logo:logo", { format: "png", bytes: pixel }], ["photo:portrait", { format: "png", bytes: pixel }]]),
+    artwork: { cover: reference, references: [reference], applicationImages: [] },
+    coverImageId: reference.id,
+  });
+  const doc = await PDFDocument.load(bytes);
+  const imageCount = (page) => page.node.Resources()?.lookup(PDFName.of("XObject"))?.keys().length || 0;
+  assert.ok(imageCount(doc.getPages()[0]) >= 2);
+  assert.equal(doc.getPages().reduce((count, page) => count + imageCount(page), 0), 4);
 });
 
 test("publication uses one palette, checks small-text contrast, and keeps useful source parameters", () => {

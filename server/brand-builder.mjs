@@ -2,10 +2,12 @@ import { createHash, randomUUID } from "node:crypto";
 import questions from "../src/operational/brand-builder-questions.json" with { type: "json" };
 import sections from "../src/operational/brand-builder-sections.json" with { type: "json" };
 import relationships from "../src/operational/brand-relationships.json" with { type: "json" };
-import { brandStudyFormat, selectStudyReferences } from "../src/operational/brand-study-artwork.mjs";
+import { brandStudyFormat, LOGO_CONCEPTS, PHOTOGRAPHY_INDEX, selectPhotographyReference, selectStudyReferences } from "../src/operational/brand-study-artwork.mjs";
+import { libraryBrandLogo, publicationLogos } from "../src/operational/brand-publication-logo.mjs";
 import { readBrandBuilderSources } from "./agent.mjs";
 import { listProjectAssets } from "./assets.mjs";
 import { brandContextKey, projectBrandProjection, relevantBrandLessons, repeatedBrandFeedback } from "./brand-canon.mjs";
+import { adoptGeneratedBrandLogo } from "./brand-logos.mjs";
 import { brandArtworkCandidates, brandDesignMaterials, normalizeVisualGuide, paletteUpdates, useSavedBrandColors, visualGuideIsComplete } from "./brand-design.mjs";
 import { completeSemanticNetwork, nodeSemantics, normalizeSemanticDepth, semanticRelation, signForms, terms } from "./brand-semantics.mjs";
 import { consumeAiUsage } from "./billing.mjs";
@@ -745,26 +747,53 @@ function publicationSystem(data, version) {
 }
 
 function brandStudyArtwork(system, index) {
+  if (!system) return null;
   const design = system?.design;
-  const study = design?.applications?.[index];
+  const logo = LOGO_CONCEPTS.find((item) => item.index === index);
+  const reference = index === PHOTOGRAPHY_INDEX;
+  const study = logo ? { format: logo.name, headline: system.name, rule: logo.direction, layout: "split", artworkKind: "vector" }
+    : reference ? { format: "Photography reference", headline: system.idea, copy: system.guidelines?.imagery, rule: design?.photography?.subject, layout: "poster", artworkKind: "photo" }
+      : design?.applications?.[index];
   if (!study) return null;
-  const signature = createHash("sha256").update(JSON.stringify([index, system.name, system.idea, system.theme, design.style, design.palette, design.photography, study])).digest("hex");
-  return { study, signature };
+  const signature = createHash("sha256").update(JSON.stringify([index, system.name, system.idea, system.theme, design?.style, design?.palette, design?.photography, study])).digest("hex");
+  return { study, signature, logo };
+}
+
+function publicationArtworkIndices(system) {
+  return system ? [...(system.design?.applications || []).map((_, index) => index), PHOTOGRAPHY_INDEX, ...LOGO_CONCEPTS.map(({ index }) => index)] : [];
+}
+
+export function missingArtworkSlots(system, workspace, assets) {
+  if (!system) return [];
+  const candidates = brandArtworkCandidates(workspace, assets);
+  const assigned = selectStudyReferences(system, candidates);
+  const studies = system.design?.applications || [];
+  const slots = studies.flatMap((study, index) => assigned[index] ? [] : [{ index, format: brandStudyFormat(study) }]);
+  if (!selectPhotographyReference(system, candidates) && !studies.some(({ artworkKind }) => artworkKind === "photo")) {
+    slots.push({ index: PHOTOGRAPHY_INDEX, format: "png" });
+  }
+  if (!publicationLogos(workspace.brand).length && !libraryBrandLogo(workspace, assets)) {
+    slots.push(...LOGO_CONCEPTS.map(({ index }) => ({ index, format: "svg" })));
+  }
+  return slots.map((slot) => ({ ...slot, signature: brandStudyArtwork(system, slot.index).signature }));
 }
 
 async function createStudyArtwork(account, workspace, data, body, accessEnv, { defer = false, automatic = false } = {}) {
   const system = publicationSystem(data, Number(body.version));
   const index = Number(body.index);
-  const target = Number.isInteger(index) && index >= 0 && brandStudyArtwork(system, index);
-  if (!target || !["png", "svg"].includes(body.format)) throw fail("Choose an application study and image format.");
-  const { study, signature } = target;
+  const target = Number.isInteger(index) && brandStudyArtwork(system, index);
+  if (!target || !["png", "svg"].includes(body.format)) throw fail("Choose a brand artwork slot and image format.");
+  const { study, signature, logo } = target;
+  if (logo && body.format !== "svg") throw fail("Logo concepts use the editable SVG format.");
   const vector = body.format === "svg";
   const art = system.design;
-  const prompt = `Create original artwork for this brand's design study. The application will place the logo and typography around your work. Leave the artwork free of logos, words and watermarks. Use the given palette and composition direction. Treat these details as the art brief; do not depict imagined clients, partnerships or product features as real.
+  const prompt = logo ? `Create a single original vector logo concept for this brand. ${logo.direction} Use a transparent canvas, clean vector paths and the approved palette. Make the artwork flat and self-contained. No mockup, extra copy, watermark, external resources or bitmap content.
+${JSON.stringify({ name: system.name, idea: system.idea, visualDirection: system.theme.direction, colors: art?.palette, style: art?.style })}`
+    : `Create original artwork for this brand's design study. The application will place the logo and typography around your work. Leave the artwork free of logos, words and watermarks. Use the given palette and composition direction. Treat these details as the art brief; do not depict imagined clients, partnerships or product features as real.
 ${vector ? "Deliver clean, scalable vector forms and editable paths. Use a strong silhouette and a disciplined palette." : `Produce a polished ${study.artworkKind === "illustration" ? "illustration" : "photo-style image"} according to the visual direction. If an uploaded image is supplied, use its relevant subject, light and treatment as reference.`}
-${JSON.stringify({ brand: system.name, idea: system.idea, style: art.style, direction: art.rationale, colors: art.palette, photography: art.photography, composition: art.composition, use: study.format, subject: `${study.headline} ${study.copy}`, rule: study.rule })}`;
+${JSON.stringify({ brand: system.name, idea: system.idea, style: art?.style, direction: art?.rationale || system.theme.direction, colors: art?.palette, photography: art?.photography, composition: art?.composition, use: study.format, subject: [study.headline, study.copy].filter(Boolean).join(" "), rule: study.rule })}`;
   const job = await generateBrandArtwork(account.userId, { projectId: workspace.id, sourceAssetId: vector ? "" : body.sourceAssetId }, accessEnv, {
-    signature, format: body.format, prompt, title: `${study.format} · ${vector ? "Vector study" : "Image study"}`, automatic,
+    signature, format: body.format, prompt, title: logo ? `${logo.name} logo concept` : `${study.format} · ${vector ? "Vector study" : "Image study"}`, automatic,
     aspectRatio: study.layout === "poster" ? "3:2" : "1:1",
   }, { defer });
   return { index, format: body.format, job };
@@ -772,11 +801,9 @@ ${JSON.stringify({ brand: system.name, idea: system.idea, style: art.style, dire
 
 async function fillStudyArtwork(account, workspace, data, version, env, { inlineFallback = true } = {}) {
   const system = publicationSystem(data, version);
-  const studies = system?.design?.applications;
-  if (!studies?.length) return { generated: [], issue: "" };
+  if (!system) return { generated: [], issue: "" };
   const { assets } = await listProjectAssets(account.userId, workspace.id, env);
-  const assigned = selectStudyReferences(system, brandArtworkCandidates(workspace, assets));
-  const slots = studies.flatMap((study, index) => assigned[index] ? [] : [{ index, format: brandStudyFormat(study), version, signature: brandStudyArtwork(system, index).signature }]);
+  const slots = missingArtworkSlots(system, workspace, assets).map((slot) => ({ ...slot, version }));
   const previous = await brandArtworkJobs(account.userId, workspace.id, slots.map(({ signature }) => signature), env);
   const missing = slots.filter((slot) => !previous.some(({ signature, format, job }) => signature === slot.signature && format === slot.format
     && ["complete", "running", "failed"].includes(job.status)));
@@ -812,11 +839,7 @@ export async function runBrandArtworkWake(wake, env = process.env) {
     const [saved, { assets }] = await Promise.all([
       readSavedBrand(getPool(env), userId, projectId, false), listProjectAssets(userId, projectId, env),
     ]);
-    const candidates = brandArtworkCandidates(workspace, assets);
-    return [saved.draft?.system, saved.approved?.system].some((system) => {
-      const index = system?.design?.applications?.findIndex((_, i) => brandStudyArtwork(system, i).signature === signature) ?? -1;
-      return index >= 0 && !selectStudyReferences(system, candidates)[index];
-    });
+    return [saved.draft?.system, saved.approved?.system].some((system) => missingArtworkSlots(system, workspace, assets).some((slot) => slot.signature === signature));
   });
 }
 
@@ -832,9 +855,9 @@ export async function brandBuilderRequest(account, projectId, body = {}, env = p
       readSavedBrand(database, account.userId, projectId, false), listProjectAssets(account.userId, projectId, env),
     ]);
     const system = publicationSystem(saved, Number(body.version));
-    const indices = new Map((system?.design?.applications || []).map((_, index) => [brandStudyArtwork(system, index).signature, index]));
+    const indices = new Map(publicationArtworkIndices(system).map((index) => [brandStudyArtwork(system, index).signature, index]));
     const jobs = await brandArtworkJobs(account.userId, projectId, [...indices.keys()], env);
-    return { candidates: brandArtworkCandidates(workspace, assets), generated: jobs.map(({ signature, format, job }) => ({ index: indices.get(signature), format, job })) };
+    return { candidates: brandArtworkCandidates(workspace, assets), suppliedLogo: libraryBrandLogo(workspace, assets), generated: jobs.map(({ signature, format, job }) => ({ index: indices.get(signature), format, job })) };
   }
   await ensureBuilderTables(database);
   if (action === "save-method") {
@@ -846,8 +869,23 @@ export async function brandBuilderRequest(account, projectId, body = {}, env = p
   const data = rows[0]?.data || emptyBrandBuild();
   const guide = currentBrandGuide(data);
   if (body.revision !== revision) throw fail("This draft changed in another tab. Reload the latest version.", 409);
+  if (action === "adopt-logo") {
+    const system = publicationSystem(data, Number(body.version));
+    const option = brandStudyArtwork(system, Number(body.index));
+    const jobId = clean(body.jobId, 100);
+    if (!option?.logo || !jobId) throw fail("Choose a finished logo concept.");
+    const { assets } = await listProjectAssets(account.userId, projectId, env);
+    if (publicationLogos(workspace.brand).length || libraryBrandLogo(workspace, assets)) throw fail("A logo is already saved for this brand.", 409);
+    return adoptGeneratedBrandLogo({ userId: account.userId, workspace, jobId, signature: option.signature, name: system.name + " " + option.logo.name }, env);
+  }
   if (action === "fill-artwork") return fillStudyArtwork(account, workspace, data, Number(body.version), env);
-  if (action === "generate-artwork") return createStudyArtwork(account, workspace, data, body, await loadUserApiEnv(account.userId, env));
+  if (action === "generate-artwork") {
+    if (LOGO_CONCEPTS.some(({ index }) => index === Number(body.index))) {
+      const { assets } = await listProjectAssets(account.userId, projectId, env);
+      if (publicationLogos(workspace.brand).length || libraryBrandLogo(workspace, assets)) throw fail("A logo is already saved for this brand.", 409);
+    }
+    return createStudyArtwork(account, workspace, data, body, await loadUserApiEnv(account.userId, env));
+  }
   const draft = data.draft;
   const at = new Date().toISOString();
   let projectUpdate = null;

@@ -12,6 +12,8 @@ import type { ProductWorkspace } from "./types";
 import type { BrandPdfKind } from "./brand-pdf";
 import { bibleChapterCopy, brandSourceUrl, faceTitle, publicationEditor, publicationPalette, readableInk } from "./brand-publication";
 import { selectBrandArtwork, useBrandArtwork, type ArtworkFormat } from "./brand-artwork";
+import { publicationLogos } from "./brand-publication-logo.mjs";
+import { PHOTOGRAPHY_INDEX } from "./brand-study-artwork.mjs";
 import "./build-your-brand.css";
 
 const views = ["Studio", "Brand Bible", "Visual guidelines", "Semantic Cube", "Memory", "Method"] as const;
@@ -145,16 +147,19 @@ export default function BuildYourBrand({ workspace, onWorkspaceUpdate, onOpenBra
   const readingFoundation = showDraft ? foundation : approved.foundation;
   const readingVersion = showDraft ? 0 : approved.version;
   const { artwork, urlFor, generated, refreshArtwork } = useBrandArtwork(readingSystem, workspace, readingVersion);
+  const savedLogo = publicationLogos(workspace.brand)[0];
+  const logo = savedLogo ? { url: savedLogo.url, dark: savedLogo.usage === "dark" }
+    : artwork?.logo ? { url: urlFor(artwork.logo), dark: false } : undefined;
   const draftReady = Boolean(system && data?.draft.dirty);
   const canApprove = draftReady && showDraft && Boolean(foundation);
   const image = artwork?.cover ? urlFor(artwork.cover) : workspace.sourceMedia.find((item) => item.kind === "image" && item.recommendation === "reuse" && !/logo|icon|favicon/i.test(`${item.name} ${item.role}`) && /^https?:\/\//i.test(item.url))?.url;
   const availableViews = views.filter((item) => item === "Studio" || (item === "Method" ? data?.canEditMethods : system || approved));
   const currentView = availableViews.includes(view) ? view : "Studio";
   const isPublication = currentView === "Brand Bible" || currentView === "Visual guidelines";
-  const hasStudies = Boolean(readingSystem?.design?.applications.length);
+  const hasPublication = Boolean(readingSystem);
 
   useEffect(() => {
-    if (!isPublication || !hasStudies || data?.revision === undefined) return;
+    if (!isPublication || !hasPublication || data?.revision === undefined) return;
     const controller = new AbortController();
     setArtworkStatus("");
     const scheduled = apiFetch("/api/brand-builder", { method: "POST", signal: controller.signal, body: JSON.stringify({
@@ -168,7 +173,7 @@ export default function BuildYourBrand({ workspace, onWorkspaceUpdate, onOpenBra
     }).catch(() => { if (!controller.signal.aborted) setArtworkStatus("Artwork status could not be refreshed."); });
     fillingArtwork.current = scheduled;
     return () => { controller.abort(); if (fillingArtwork.current === scheduled) fillingArtwork.current = null; };
-  }, [isPublication, data?.revision, hasStudies, readingVersion, refreshArtwork, workspace.id]);
+  }, [isPublication, data?.revision, hasPublication, readingVersion, refreshArtwork, workspace.id, workspace.updatedAt]);
 
   function selectView(next: View) {
     setView(next);
@@ -219,7 +224,7 @@ export default function BuildYourBrand({ workspace, onWorkspaceUpdate, onOpenBra
       const { downloadBrandPdf } = await import("./brand-pdf-download");
       await fillingArtwork.current;
       let latest = await refreshArtwork(AbortSignal.timeout(6000)).catch(() => undefined);
-      const inProgress = () => latest?.generated?.some(({ job }) => ["approved", "running"].includes(job.status));
+      const inProgress = () => latest?.generated?.some(({ index, job }) => index >= PHOTOGRAPHY_INDEX && ["approved", "running"].includes(job.status));
       const waitUntil = Date.now() + 180_000;
       while (inProgress() && Date.now() < waitUntil) {
         setBusy("Waiting for artwork to finish…");
@@ -248,7 +253,7 @@ export default function BuildYourBrand({ workspace, onWorkspaceUpdate, onOpenBra
       }) });
       const result = await response.json();
       if (!response.ok || result.job?.status === "failed") throw new Error(result.job?.error || result.error || "The artwork could not be generated.");
-      notify(result.job?.status === "complete" ? "Artwork created and placed in the study." : "Artwork is being created.");
+      notify(result.job?.status === "complete" ? "Artwork is ready to review." : "Artwork is being created.");
     } catch (cause) {
       notify(cause instanceof Error ? cause.message : "The artwork could not be generated.");
     } finally {
@@ -357,9 +362,12 @@ export default function BuildYourBrand({ workspace, onWorkspaceUpdate, onOpenBra
               }}>{label}</button>)}</div>
             </details>
           </div>}
-          {currentView === "Brand Bible" && <BibleReader system={readingSystem} workspace={workspace} belief={readingFoundation?.belief} sources={readingSources || []} image={image} version={showDraft ? 0 : approved.version} onGuidelines={() => selectView("Visual guidelines")} />}
+          {currentView === "Brand Bible" && <BibleReader system={readingSystem} workspace={workspace} belief={readingFoundation?.belief} sources={readingSources || []} image={image} logo={logo} version={readingVersion} onGuidelines={() => selectView("Visual guidelines")} />}
           {currentView === "Visual guidelines" && <BrandVisualGuide system={readingSystem} workspace={workspace} onBrand={onOpenBrand}
-            artwork={artwork || undefined} urlFor={urlFor} generated={generated} generating={Boolean(busy)} artworkStatus={artworkStatus} onGenerate={createArtwork} />}
+            artwork={artwork || undefined} urlFor={urlFor} generated={generated} generating={Boolean(busy)} artworkStatus={artworkStatus} onGenerate={createArtwork}
+            onAdoptLogo={async (index, jobId) => {
+              if (await command("adopt-logo", { version: readingVersion, index, jobId }, data.revision, "Saving primary logo…")) notify("Primary logo saved in Brand.");
+            }} />}
           {currentView === "Semantic Cube" && <Cube key={`${showDraft ? "draft" : approved.version}-${readingSystem.idea}`} system={readingSystem} axis={readingAxis} foundation={readingFoundation} image={image} initialFace={showDraft ? direction?.focus : data.focus.find((item) => item.version === approved.version && item.context === "Default")?.face}
             applied={showDraft ? [] : data.focus.filter((item) => item.version === approved.version)}
             editable={!showDraft} busy={Boolean(busy)} onApply={(face, context, reason) => command("focus", { face, context, reason, version: approved?.version })} />}
@@ -410,7 +418,7 @@ function SectionEdit({ section, text, example, purpose, busy, onSave, onRevise }
   </div>;
 }
 
-interface BibleProps { system: BrandSystem; workspace: ProductWorkspace; belief?: string; sources: BrandSourceRecord[]; image?: string; version: number; onGuidelines: () => void }
+interface BibleProps { system: BrandSystem; workspace: ProductWorkspace; belief?: string; sources: BrandSourceRecord[]; image?: string; logo?: { url?: string; dark: boolean }; version: number; onGuidelines: () => void }
 
 function BibleReader(props: BibleProps) {
   const [reading, setReading] = useState(false);
@@ -425,8 +433,9 @@ function BibleReader(props: BibleProps) {
   </>;
 }
 
-function BrandBible({ system, workspace, belief, sources, image, version, onGuidelines }: BibleProps) {
+function BrandBible({ system, workspace, belief, sources, image, logo, version, onGuidelines }: BibleProps) {
   const [chapter, setChapter] = useState<typeof chapters[number]>("Foundation");
+  const [brokenLogo, setBrokenLogo] = useState<string>();
   const fonts = useSpecimenFonts(system, workspace.brand);
   const palette = publicationPalette(system);
   const style = { ...themeStyle({ ...system.theme, ...palette }), ...(fonts.Display ? { "--byb-display-font": fonts.Display } : {}), ...(fonts.Body ? { fontFamily: fonts.Body } : {}) } as CSSProperties;
@@ -442,7 +451,12 @@ function BrandBible({ system, workspace, belief, sources, image, version, onGuid
     return [id, section && { ...section, text: uniqueCopy(bibleChapterCopy(id, section.text, palette.palette)), example: uniqueCopy(bibleChapterCopy(id, section.example, palette.palette)) }] as const;
   }));
   return <article className={`byb-bible byb-type-${system.theme.typeStyle} byb-bible-${system.theme.layout} tw:overflow-hidden tw:rounded-2xl`} style={style}>
-    <header className="byb-bible-header tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-3"><span>{system.name}</span><span>Brand Bible · {version ? `Version ${version}` : "Draft"}</span></header>
+    <header className="byb-bible-header tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-3">
+      {logo?.url && brokenLogo !== logo.url ? <span className={`byb-bible-mark${logo.dark ? " byb-bible-mark--dark" : ""}`}>
+        <img src={logo.url} alt={system.name} onError={() => setBrokenLogo(logo.url)} referrerPolicy="no-referrer" />
+      </span> : <span>{system.name}</span>}
+      <span>Brand Bible · {version ? `Version ${version}` : "Draft"}</span>
+    </header>
     <section className="byb-bible-cover">
       <div className="byb-bible-title">
         <h2>{headline}</h2>

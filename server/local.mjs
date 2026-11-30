@@ -67,6 +67,7 @@ const server = http.createServer(async (req, res) => {
       if (result.blob?.etag) res.setHeader("ETag", result.blob.etag);
       if (result.statusCode === 304) return res.writeHead(304).end();
       res.setHeader("Content-Type", result.blob.contentType);
+      if (result.blob.contentType === "image/svg+xml") res.setHeader("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox");
       return Readable.fromWeb(result.stream).pipe(res);
     } catch (error) { return json(res, error.statusCode || 500, { error: error.message || "The logo could not be read." }); }
   }

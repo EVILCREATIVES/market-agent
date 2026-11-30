@@ -475,23 +475,24 @@ export async function createBrandPdf(input: BrandPdfInput, rasterText?: RasterTe
       }
     } else await copy(firstUse(system.guidelines.type));
     await heading("Photography and imagery", 19, 54);
-    if (design) {
-      for (const [label, value] of [
-        ["Subject", design.photography.subject], ["Light", design.photography.lighting], ["Framing", design.photography.framing],
-        ["Treatment", design.photography.treatment], ["Avoid", design.photography.avoid],
-      ]) await point(label, firstUse(value));
-      for (const reference of photography) {
-        const asset = photoAt(reference.id);
-        if (asset) {
-          const fit = asset.scaleToFit(measure - 24, 178);
-          reserve(fit.height + 68);
-          const y = cursor - fit.height - 14;
-          page.drawRectangle({ x: margin, y: y - 8, width: measure, height: fit.height + 22, color: mat });
-          page.drawImage(asset, { x: margin + (measure - fit.width) / 2, y, ...fit });
-          cursor = y - 15;
-        }
-        await point(reference.name, firstUse(reference.observation));
+    if (design) for (const [label, value] of [
+      ["Subject", design.photography.subject], ["Light", design.photography.lighting], ["Framing", design.photography.framing],
+      ["Treatment", design.photography.treatment], ["Avoid", design.photography.avoid],
+    ]) await point(label, firstUse(value));
+    else await point("Photography", firstUse(system.guidelines.imagery));
+    for (const reference of photography) {
+      const asset = photoAt(reference.id);
+      if (asset) {
+        const fit = asset.scaleToFit(measure - 24, 178);
+        reserve(fit.height + 68);
+        const y = cursor - fit.height - 14;
+        page.drawRectangle({ x: margin, y: y - 8, width: measure, height: fit.height + 22, color: mat });
+        page.drawImage(asset, { x: margin + (measure - fit.width) / 2, y, ...fit });
+        cursor = y - 15;
       }
+      await point(reference.name, firstUse(reference.observation));
+    }
+    if (design) {
       await heading("Layout and motion", 19, 122);
       const { count, outer, gutter, column } = geometry();
       reserve(91);
@@ -509,7 +510,7 @@ export async function createBrandPdf(input: BrandPdfInput, rasterText?: RasterTe
         ["Transition", design.motion.transition], ["Motion to avoid", design.motion.avoid],
       ]) await point(label, firstUse(value));
     } else {
-      for (const [label, value] of [["Photography", system.guidelines.imagery], ["Layout", system.guidelines.layout], ["Motion", system.guidelines.motion], ["Avoid", system.guidelines.avoid]]) await point(label, firstUse(value));
+      for (const [label, value] of [["Layout", system.guidelines.layout], ["Motion", system.guidelines.motion], ["Avoid", system.guidelines.avoid]]) await point(label, firstUse(value));
     }
     await sourcePreviews();
     const checks = system.checks.map(firstUse).filter(Boolean);

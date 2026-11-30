@@ -7,7 +7,8 @@ const numeric = (value, min, max) => Number.isFinite(value) && value >= min && v
 
 export function brandArtworkCandidates(workspace, library = []) {
   const connected = list(workspace.sourceMedia).filter((asset) => /^https:\/\//i.test(asset.url || "") && ["reuse", "adapt"].includes(asset.recommendation));
-  const uploaded = list(library).filter((asset) => asset.status === "ready" && asset.downloadable && !["replace", "archive"].includes(asset.recommendation));
+  const uploaded = list(library).filter((asset) => (asset.status === "ready" || asset.status === "failed" && asset.sourceKind === "upload")
+    && asset.downloadable && !["replace", "archive"].includes(asset.recommendation));
   const rank = { reuse: 0, adapt: 1, review: 2 };
   return [
     ...uploaded.map((asset) => ({ ...asset, source: "library", role: asset.summary })),

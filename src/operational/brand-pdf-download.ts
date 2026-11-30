@@ -3,7 +3,8 @@ import { apiFetch } from "../auth";
 import { brandPdfTitles, createBrandPdf, type BrandPdfInput, type PdfBrandFont } from "./brand-pdf";
 import type { BrandLogoVariant, ProductWorkspace } from "./types";
 import { figmaReferences } from "./brand-publication";
-import type { BrandArtwork } from "./brand-artwork";
+import { loadLibraryImage, type BrandArtwork } from "./brand-artwork";
+import { publicationLogos } from "./brand-publication-logo.mjs";
 
 const paletteFields = { primary: "primaryColor", secondary: "secondaryColor", accent: "accentColor", paper: "neutralLightColor", ink: "neutralDarkColor" } as const;
 const logoUses: Record<BrandLogoVariant["usage"], string> = {
@@ -95,10 +96,10 @@ async function loadBrandFonts(input: BrandPdfInput, workspace: ProductWorkspace)
 }
 
 export async function downloadBrandPdf(input: BrandPdfInput, workspace: ProductWorkspace, artwork?: BrandArtwork) {
-  const variants = workspace.brand.logoVariants.length ? workspace.brand.logoVariants : workspace.brand.logoDataUrl
-    ? [{ id: "saved-logo", name: workspace.brand.logoName || input.system.name, url: workspace.brand.logoDataUrl, usage: "primary" as const }] : [];
+  const saved = publicationLogos(workspace.brand);
+  const variants = saved.length || !artwork?.logo ? saved : [{ id: artwork.logo.id, name: artwork.logo.name, url: "", usage: "primary" as const }];
   const includeGuide = input.kind === "guidelines" || input.kind === "all";
-  const selectedLogos = includeGuide ? variants : [variants.find(({ usage }) => usage === "primary") || variants[0]].filter(Boolean);
+  const selectedLogos = includeGuide ? variants : variants.slice(0, 1);
   const logos = selectedLogos.map(({ id, name, usage }) => ({ id, name, use: logoUses[usage], dark: usage === "dark" }));
   const sourceCover = workspace.sourceMedia.find((asset) => asset.kind === "image" && asset.recommendation === "reuse"
     && !/\b(?:logo|icon|favicon)\b/i.test(`${asset.name} ${asset.role}`) && /^https:\/\//i.test(asset.url));
@@ -108,7 +109,7 @@ export async function downloadBrandPdf(input: BrandPdfInput, workspace: ProductW
   const images: NonNullable<BrandPdfInput["images"]> = new Map();
   let omitted = 0;
   const requests = [
-    ...selectedLogos.map(({ id, url }) => ({ key: `logo:${id}`, id, url, source: "logo", transparent: true })),
+    ...selectedLogos.map(({ id, url }) => ({ key: `logo:${id}`, id, url, source: url ? "logo" : "library", transparent: true })),
     ...[...new Map([...references, ...(coverImage ? [coverImage] : [])].map((item) => [item.id, item])).values()].map((item) => ({
       key: `photo:${item.id}`, url: item.url || workspace.sourceMedia.find(({ id }) => id === item.id)?.url || "",
       source: item.source, id: item.id, transparent: false,
@@ -119,18 +120,19 @@ export async function downloadBrandPdf(input: BrandPdfInput, workspace: ProductW
       const signal = AbortSignal.timeout(12000);
       let response: Response | undefined;
       if (item.source === "library") {
-        response = await apiFetch(`/api/project-asset?id=${encodeURIComponent(item.id)}&type=asset`, { signal });
-      } else if (item.source === "generated" && item.url.startsWith("/api/media-asset?")) {
+        response = await loadLibraryImage(item.id);
+      } else if ((item.source === "generated" && item.url.startsWith("/api/media-asset?"))
+        || (item.source === "logo" && item.url.startsWith("/api/brand-logo?"))) {
         response = await fetch(item.url, { signal });
       } else {
-        if (/^(?:https:\/\/|data:image\/)/i.test(item.url)) {
+        if (/^(?:https?:\/\/|data:image\/)/i.test(item.url)) {
           response = await fetch(item.url, { signal, credentials: "omit", referrerPolicy: "no-referrer" }).catch(() => undefined);
         }
         if (!response?.ok && /^https:\/\//i.test(item.url)) {
           response = await apiFetch(`/api/brand-builder?projectId=${encodeURIComponent(workspace.id)}&mode=pdf-image&asset=${encodeURIComponent(item.key)}`, { signal });
         }
       }
-      const image = response?.ok ? await rasterImage(await response.blob(), item.transparent || response.headers.get("content-type") === "image/svg+xml") : undefined;
+      const image = response?.ok ? await rasterImage(await response.blob(), item.transparent || Boolean(response.headers.get("content-type")?.startsWith("image/svg+xml"))) : undefined;
       if (image) images.set(item.key, image);
       else omitted += 1;
     } catch {

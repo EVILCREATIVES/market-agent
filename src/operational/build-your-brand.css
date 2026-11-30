@@ -134,6 +134,9 @@
 .byb-export-menu button:hover:not(:disabled) { background: var(--byb-quiet); }
 .byb-bible { color: var(--byb-ink); background: var(--byb-paper); border: 1px solid color-mix(in srgb, var(--byb-ink), transparent 75%); }
 .byb-bible-header { padding: 12px clamp(16px, 4vw, 42px); border-bottom: 1px solid color-mix(in srgb, var(--byb-ink), transparent 76%); font-size: 13px; font-weight: 690; }
+.byb-bible-mark { display: inline-flex; align-items: center; }
+.byb-bible-mark--dark { background: #252725; padding: 8px 12px; border-radius: 4px; }
+.byb-bible-mark img { display: block; max-width: min(210px, 60vw); max-height: 52px; object-fit: contain; }
 .byb-bible-cover { min-height: 370px; display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, .7fr); align-items: stretch; overflow: clip; }
 .byb-bible-title { align-self: center; padding: clamp(23px,5vw,65px); }
 .byb-bible-title h2 { font: 670 clamp(35px,6.7vw,92px)/.99 var(--byb-display-font); letter-spacing: -.06em; }

@@ -20,6 +20,7 @@ export default async function handler(req, res) {
       if (result.blob?.etag) res.setHeader("ETag", result.blob.etag);
       if (result.statusCode === 304) return res.status(304).end();
       res.setHeader("Content-Type", result.blob.contentType);
+      if (result.blob.contentType === "image/svg+xml") res.setHeader("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox");
       return Readable.fromWeb(result.stream).pipe(res);
     }
     return res.status(405).json({ error: "Method not allowed" });

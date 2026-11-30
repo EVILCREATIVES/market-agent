@@ -1,5 +1,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { get } from "@vercel/blob";
+import { get, put } from "@vercel/blob";
+import { getPool } from "./db.mjs";
+import { assertSafeSvgMarkup } from "./svg-safety.mjs";
 
 export function createBrandLogoAccessUrl({ userId, projectId, pathname, origin }, env = process.env) {
   const expectedPrefix = `market-agent-assets/${encodeURIComponent(userId)}/${encodeURIComponent(projectId)}/brand-logos/`;
@@ -25,6 +27,48 @@ export async function getBrandLogo(token, ifNoneMatch = "", env = process.env) {
   if (result.statusCode === 304) return result;
   if (result.statusCode !== 200 || !String(result.blob?.contentType || "").startsWith("image/")) throw brandLogoError("Logo not found.", 404);
   return result;
+}
+
+export async function adoptGeneratedBrandLogo({ userId, workspace, jobId, signature, name }, env = process.env) {
+  const database = getPool(env);
+  const { rows: [record] } = await database.query(
+    `SELECT asset_url FROM market_agent_media_jobs WHERE id=$1 AND user_id=$2 AND project_id=$3
+      AND status='complete' AND mime_type='image/svg+xml' AND usage->'brandArtwork'->>'signature'=$4`,
+    [jobId, userId, workspace.id, signature],
+  );
+  if (!record?.asset_url) throw brandLogoError("This logo concept could not be found. Reload the guide and try again.", 404);
+  const file = await get(record.asset_url, { access: "private" });
+  if (file?.statusCode !== 200 || !file.stream) throw brandLogoError("This logo concept could not be opened.", 404);
+  if (file.blob.size > 1024 * 1024) {
+    await file.stream.cancel().catch(() => undefined);
+    throw brandLogoError("This logo concept exceeds the supported file size.", 400);
+  }
+  const svg = await new Response(file.stream).text();
+  assertSafeSvgMarkup(svg);
+  const pathname = `market-agent-assets/${encodeURIComponent(userId)}/${encodeURIComponent(workspace.id)}/brand-logos/${encodeURIComponent(jobId)}.svg`;
+  const url = createBrandLogoAccessUrl({ userId, projectId: workspace.id, pathname }, env);
+  await put(pathname, svg, { access: "private", addRandomSuffix: false, allowOverwrite: true, contentType: "image/svg+xml" });
+  const updatedAt = new Date().toISOString();
+  const original = workspace.brand || {};
+  const protectedFields = [...new Set([...(workspace.protectedFields || []), "brand.logoVariants", "brand.logoDataUrl", "brand.logoName"])];
+  const variant = { id: jobId, name, usage: "primary", url, createdAt: updatedAt };
+  const workspacePatch = { brand: { logoVariants: [...(original.logoVariants || []), variant], logoDataUrl: url, logoName: name }, protectedFields, updatedAt };
+  const { rows: [saved] } = await database.query(
+    `UPDATE market_agent_states AS workspace SET revision=revision+1, updated_at=NOW(), state=jsonb_set(state, '{projects}', (
+      SELECT jsonb_agg(CASE WHEN project->>'id'=$2
+        THEN project || $3::jsonb || jsonb_build_object('brand', COALESCE(project->'brand','{}'::jsonb) || ($3::jsonb->'brand'))
+        ELSE project END ORDER BY position)
+      FROM jsonb_array_elements(state->'projects') WITH ORDINALITY AS entries(project, position)
+    )) WHERE user_id=$1 AND EXISTS (
+      SELECT 1 FROM jsonb_array_elements(state->'projects') AS existing(project) WHERE project->>'id'=$2
+        AND COALESCE(project->'brand'->>'logoDataUrl','')=$4
+        AND COALESCE(project->'brand'->'logoVariants','[]'::jsonb)=$5::jsonb
+        AND COALESCE(project->'protectedFields','[]'::jsonb)=$6::jsonb
+    ) RETURNING revision`,
+    [userId, workspace.id, JSON.stringify(workspacePatch), original.logoDataUrl || "", JSON.stringify(original.logoVariants || []), JSON.stringify(workspace.protectedFields || [])],
+  );
+  if (!saved) throw brandLogoError("The project's assets changed. Reload the guide before choosing a logo.", 409);
+  return { workspacePatch, workspaceRevision: Number(saved.revision) };
 }
 
 function brandLogoOrigin(requestOrigin, env) {

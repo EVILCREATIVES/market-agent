@@ -2,20 +2,21 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { apiFetch } from "../auth";
 import type { BrandReference, BrandSystem } from "./brand-builder-types";
 import type { MediaJob, ProductWorkspace } from "./types";
-import { selectStudyReferences, type BrandArtworkCandidate } from "./brand-study-artwork.mjs";
+import { PHOTOGRAPHY_INDEX, selectPhotographyReference, selectStudyReferences, type BrandArtworkCandidate } from "./brand-study-artwork.mjs";
 
 export type ArtworkFormat = "png" | "svg";
 export type GeneratedArtwork = { index: number; format: ArtworkFormat; job: MediaJob };
-export type ArtworkCatalog = { candidates?: BrandArtworkCandidate[]; generated?: GeneratedArtwork[] };
+export type ArtworkCatalog = { candidates?: BrandArtworkCandidate[]; generated?: GeneratedArtwork[]; suppliedLogo?: BrandReference };
 
 export interface BrandArtwork {
   cover?: BrandReference;
+  logo?: BrandReference;
   references: BrandReference[];
   applicationImages: (BrandReference | undefined)[];
 }
 
 export function selectBrandArtwork(system: BrandSystem, catalog?: ArtworkCatalog): BrandArtwork {
-  const { candidates, generated = [] } = catalog || {};
+  const { candidates, generated = [], suppliedLogo } = catalog || {};
   const saved = system.design?.references || [];
   const current = candidates && new Set(candidates.map(({ id }) => id));
   const references = saved.filter(({ id }) => !current || current.has(id));
@@ -23,17 +24,32 @@ export function selectBrandArtwork(system: BrandSystem, catalog?: ArtworkCatalog
   const pool = (candidates || []).map(({ id, name, source, role }) => known.get(id) || { id, name, source, observation: role });
   const uploads = pool.filter(({ source }) => source === "library");
   const existingCover = references.find(({ source }) => source === "library") || uploads[0] || references[0] || pool[0];
-  const applicationImages = selectStudyReferences(system, candidates).map((reference, index) => {
+  function generatedReference(index: number) {
     const produced = generated.filter((item) => item.index === index && item.job.status === "complete" && item.job.assetUrl.startsWith("/api/media-asset?") && item.job.mimeType.startsWith("image/"))
       .sort((a, b) => b.job.updatedAt.localeCompare(a.job.updatedAt))[0]?.job;
     if (produced) {
-      return { id: produced.id, name: produced.title, source: "generated" as const, observation: "Generated artwork for this study", url: produced.assetUrl };
+      return { id: produced.id, name: index === PHOTOGRAPHY_INDEX ? "Photography study" : produced.title, source: "generated" as const, observation: "Generated artwork", url: produced.assetUrl };
     }
-    return reference;
-  });
-  const cover = existingCover || applicationImages.find(Boolean);
-  const additions = [cover, ...applicationImages].filter((item): item is BrandReference => Boolean(item));
-  return { cover, applicationImages, references: [...new Map([...references, ...additions].map((reference) => [reference.id, reference])).values()] };
+  }
+  const applicationImages = selectStudyReferences(system, candidates).map((reference, index) => reference || generatedReference(index));
+  const photography = selectPhotographyReference(system, candidates) || generatedReference(PHOTOGRAPHY_INDEX);
+  const cover = existingCover || photography || applicationImages.find(Boolean);
+  const additions = [photography, cover, ...applicationImages].filter((item): item is BrandReference => Boolean(item));
+  return { cover, logo: suppliedLogo, applicationImages, references: [...new Map([...additions, ...references].map((reference) => [reference.id, reference])).values()] };
+}
+
+export async function loadLibraryImage(id: string, signal?: AbortSignal) {
+  const path = "/api/project-asset?id=" + encodeURIComponent(id);
+  const bounded = (ms: number) => signal ? AbortSignal.any([signal, AbortSignal.timeout(ms)]) : AbortSignal.timeout(ms);
+  const response = await apiFetch(path, { signal: bounded(9000) }).catch(() => undefined);
+  if (response?.ok) return response;
+  if (signal?.aborted) return;
+  const preview = await apiFetch(path + "&mode=preview-url", { signal: bounded(5000) });
+  if (!preview.ok) return;
+  const { url } = await preview.json();
+  if (typeof url === "string" && /^https:\/\//i.test(url)) {
+    return fetch(url, { signal: bounded(12000), credentials: "omit", referrerPolicy: "no-referrer" });
+  }
 }
 
 export async function loadBrandArtwork(projectId: string, version: number, signal?: AbortSignal) {
@@ -68,25 +84,25 @@ export function useBrandArtwork(system: BrandSystem | null | undefined, workspac
     return () => { controller.abort(); window.clearInterval(interval); };
   }, [waiting, refreshArtwork]);
   const artwork = useMemo(() => system && selectBrandArtwork(system, catalog), [system, catalog]);
-  const libraryIds = JSON.stringify(artwork?.references.filter(({ source }) => source === "library").map(({ id }) => id) || []);
+  const libraryIds = JSON.stringify([...new Set([...(artwork?.references || []), artwork?.logo]
+    .flatMap((item) => item?.source === "library" ? [item.id] : []))].sort());
   useEffect(() => {
     const ids = JSON.parse(libraryIds) as string[];
     if (!ids.length) return;
     const controller = new AbortController();
     const urls: string[] = [];
-    void Promise.all(ids.map(async (id) => {
+    setPreviews({ projectId: workspace.id, urls: {} });
+    for (const id of ids) void (async () => {
       try {
-        const response = await apiFetch("/api/project-asset?id=" + encodeURIComponent(id), { signal: controller.signal });
-        if (!response.ok) return;
+        const response = await loadLibraryImage(id, controller.signal);
+        if (!response?.ok) return;
         const blob = await response.blob();
         if (!blob.type.startsWith("image/") || controller.signal.aborted) return;
         const url = URL.createObjectURL(blob);
         urls.push(url);
-        return [id, url] as const;
-      } catch { return; }
-    })).then((assets) => {
-      if (!controller.signal.aborted) setPreviews({ projectId: workspace.id, urls: Object.fromEntries(assets.filter((item) => item !== undefined)) });
-    });
+        setPreviews((current) => current?.projectId === workspace.id ? { ...current, urls: { ...current.urls, [id]: url } } : current);
+      } catch { /* Other images can still load if this file is unavailable. */ }
+    })();
     return () => { controller.abort(); urls.forEach((url) => URL.revokeObjectURL(url)); };
   }, [libraryIds, workspace.id]);
 

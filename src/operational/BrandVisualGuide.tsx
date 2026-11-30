@@ -5,6 +5,8 @@ import type { BrandReference, BrandSystem, PaletteRole } from "./brand-builder-t
 import type { ProductWorkspace } from "./types";
 import { colorDirection, contrastRatio, figmaReferences, paletteLabels, proposedSpec, publicationPalette } from "./brand-publication";
 import type { ArtworkFormat, BrandArtwork, GeneratedArtwork } from "./brand-artwork";
+import { publicationLogos } from "./brand-publication-logo.mjs";
+import { LOGO_CONCEPTS, PHOTOGRAPHY_INDEX } from "./brand-study-artwork.mjs";
 
 const paletteRoles: Record<PaletteRole, { label: string; key: keyof ProductWorkspace["brand"] }> = {
   primary: { label: "Primary", key: "primaryColor" },
@@ -94,21 +96,26 @@ function DeckPreviews({ projectId, sources }: Pick<ProductWorkspace, "sources"> 
   </div></section> : null;
 }
 
-export default function BrandVisualGuide({ system, workspace, onBrand, artwork, urlFor, generated, generating, artworkStatus, onGenerate }: {
+export default function BrandVisualGuide({ system, workspace, onBrand, artwork, urlFor, generated, generating, artworkStatus, onGenerate, onAdoptLogo }: {
   system: BrandSystem; workspace: ProductWorkspace; onBrand: () => void; artwork?: BrandArtwork;
   urlFor: (reference: BrandReference) => string | undefined; generated: GeneratedArtwork[]; generating: boolean;
   artworkStatus: string;
   onGenerate: (index: number, format: ArtworkFormat) => Promise<void>;
+  onAdoptLogo: (index: number, jobId: string) => Promise<void>;
 }) {
   const { brand } = workspace;
   const design = system.design;
   const references = artwork?.references || design?.references || [];
   const fontFamilies = useSpecimenFonts(system, brand);
-  const logos = brand.logoVariants.length ? brand.logoVariants : brand.logoDataUrl
-    ? [{ id: "legacy", url: brand.logoDataUrl, name: brand.logoName || system.name, usage: "primary" as const }] : [];
-  const mainLogo = logos.find((logo) => logo.usage === "primary");
+  const savedLogos = publicationLogos(brand);
+  const libraryLogoUrl = artwork?.logo && urlFor(artwork.logo);
+  const logos = savedLogos.length || !artwork?.logo || !libraryLogoUrl ? savedLogos : [
+    { id: artwork.logo.id, name: artwork.logo.name, url: libraryLogoUrl, usage: "primary" as const },
+  ];
+  const mainLogo = logos[0];
   const lightLogo = logos.find((logo) => logo.usage === "light") || mainLogo;
   const darkLogo = logos.find((logo) => logo.usage === "dark");
+  const photoJob = generated.find(({ index }) => index === PHOTOGRAPHY_INDEX)?.job;
   const savedPalette = (Object.entries(paletteRoles) as [PaletteRole, typeof paletteRoles[PaletteRole]][])
     .flatMap(([role, { key }]) => {
       const value = brand[key];
@@ -136,6 +143,7 @@ export default function BrandVisualGuide({ system, workspace, onBrand, artwork, 
       <div><h2>{design?.style || "Visual guidelines"}</h2><p>{design?.rationale || system.theme.direction}</p></div>
       {lightLogo && <img className="byb-guide-logo" src={lightLogo.url} alt={lightLogo.name} />}
     </header>
+    {artworkStatus && <p className="byb-alert" role="status">{artworkStatus}</p>}
     {design && <nav className="byb-guide-index" aria-label="Visual guideline sections">
       <a href="#byb-guide-logo">Logo</a><a href="#byb-guide-palette">Color</a><a href="#byb-guide-type">Type</a>
       <a href="#byb-guide-photo">Photography</a><a href="#byb-guide-layout">Layout & motion</a><a href="#byb-guide-applications">Applications</a>
@@ -144,7 +152,29 @@ export default function BrandVisualGuide({ system, workspace, onBrand, artwork, 
       {logos.length ? <div className="byb-logo-grid">{logos.map((logo) => <figure key={logo.id}>
         <div className={logo.usage === "dark" ? "on-dark" : ""}><img className={logo.usage === "primary" ? "byb-clear-space" : undefined} src={logo.url} alt={logoUse[logo.usage]} /></div>
         <figcaption><strong>{logoUse[logo.usage]}</strong>{logo.usage === "primary" && <span>Clear space illustration</span>}</figcaption>
-      </figure>)}</div> : <p>Add the logo in Brand to see it applied here.</p>}
+      </figure>)}</div> : artwork?.logo ? <p>{artwork.logo.name} · Preview unavailable</p> : <>
+        <h4>Logo concepts</h4>
+        <p>Choose a primary logo or download a concept to refine as an SVG.</p>
+        <div className="byb-logo-grid">{LOGO_CONCEPTS.map((concept) => {
+          const job = generated.find(({ index }) => index === concept.index)?.job;
+          const url = job?.status === "complete" && job.assetUrl.startsWith("/api/media-asset?") ? job.assetUrl : "";
+          return <figure key={concept.index}>
+            {url && <div><img src={url} alt={concept.name + " logo concept"} /></div>}
+            <figcaption>
+              <strong>{concept.name}</strong>
+              {url && job ? <div className="byb-study-tools">
+                <button type="button" className="byb-outline" disabled={generating} onClick={() => void onAdoptLogo(concept.index, job.id)}>Use as primary logo</button>
+                <a className="byb-textlink" href={url} download={concept.name + ".svg"}><Download size={13} /> Download SVG</a>
+              </div> : job?.status === "failed" ? <>
+                <p>{job.error || "This concept could not be generated."}</p>
+                <button type="button" className="byb-outline" disabled={generating} onClick={() => void onGenerate(concept.index, "svg")}>
+                  <RotateCcw size={13} /> Retry
+                </button>
+              </> : <small>{job?.status === "approved" || job?.status === "running" ? "Generating SVG…" : "Preview pending"}</small>}
+            </figcaption>
+          </figure>;
+        })}</div>
+      </>}
       {design ? <Rules entries={[["Clear space", design.logo.clearSpace], [proposedSpec.test(design.logo.minimumSize) ? "Minimum size to test" : "Minimum size", design.logo.minimumSize], ["Placement", design.logo.placement], ["Backgrounds", design.logo.background], ["Misuse", design.logo.misuse]]} /> : <p>{system.guidelines.logo}</p>}
       <button className="byb-textlink" onClick={onBrand}>Open project Brand <ArrowUpRight size={14} /></button>
     </section>
@@ -171,6 +201,13 @@ export default function BrandVisualGuide({ system, workspace, onBrand, artwork, 
       {design ? <>
         <Rules entries={[["Subject", design.photography.subject], ["Lighting", design.photography.lighting], ["Framing", design.photography.framing], ["Treatment", design.photography.treatment], ["Avoid", design.photography.avoid]]} />
       </> : <p>{system.guidelines.imagery}</p>}
+      {photoJob && ["approved", "running"].includes(photoJob.status) && <p role="status">Generating a photography example…</p>}
+      {photoJob?.status === "failed" && <div className="byb-study-tools">
+        <p role="status">{photoJob.error || "The photography example could not be generated."}</p>
+        <button type="button" className="byb-outline" disabled={generating} onClick={() => void onGenerate(PHOTOGRAPHY_INDEX, "png")}>
+          <RotateCcw size={13} /> Retry photography example
+        </button>
+      </div>}
       {references.length ? <div className="byb-reference-grid">{references.map((reference) => {
           const url = urlFor(reference);
           return <figure key={reference.id} id={`byb-reference-${reference.id}`}>
@@ -187,7 +224,6 @@ export default function BrandVisualGuide({ system, workspace, onBrand, artwork, 
         <Rules entries={[[proposedSpec.test(design.composition.grid) ? "Layout settings to test" : "Grid", design.composition.grid], ["Spacing", design.composition.spacing], ["Hierarchy", design.composition.hierarchy], ["Graphic elements", design.composition.graphics], [proposedSpec.test(design.motion.timing) ? "Motion timing to test" : "Motion timing", design.motion.timing], ["Transitions", design.motion.transition], ["Motion to avoid", design.motion.avoid]]} />
       </section>
       <section className="byb-guide-card" id="byb-guide-applications"><h3>Application studies</h3>
-        {artworkStatus && <p role="status">{artworkStatus}</p>}
         <div className="byb-application-grid">{design.applications.map((application, index) => {
           const reference = artwork?.applicationImages[index] || references.find(({ id }) => id === application.referenceId);
           const url = reference && urlFor(reference);
