@@ -102,7 +102,25 @@ Keep creator judgment scoped to the project, section, and context where it belon
 const foundationMethod = `Reflect the creator's reason for starting in origin. In belief give the point of view, in character describe what it feels like and how it behaves, and in commitment show one decision in making, design, or behavior that protects that belief. Attribute a motive only when the creator said it. Phrase uncertain interpretations as proposals. Derive the square yourself and give a different consequence for each of the six pairings. Name each pole in two to five words, with neutral language that takes each position seriously. An absence describes a different condition, with its own uses and limitations. Keep the term distinct from its explanation. Stay with the project's identity and philosophy. Use an earlier foundation and the creator's latest answers to revise what changed and preserve the rest.`;
 const identityMethod = `Develop one coherent creative identity rooted in the creator's answers and the foundation. Make one reading the default emphasis while preserving the whole meaning map. In thesis state the belief, in payoff show the character, in tradeoff describe a line it draws, and in proof show a concrete choice about how it is made, used, or designed. Compose one opening spread for the Brand Bible with a short manifesto line, a brief expression of the creator's point of view, and a precise visual cue. Omit sales headlines, promises of results, and calls to action. Use the existing name when known. Describe the audience by their situation and leave out private names and contact details from the brand materials. In reality, explain what the project does, how it is used, and the situation in which it is useful. Keep unanswered facts provisional in the draft rather than inventing a motive or adding homework. Leave openQuestion empty.`;
 
-const bibleMethod = `Write a mission in one sentence that says why the brand exists and what it wants to make possible in people's lives. Write a short manifesto in the brand's own voice about what it believes, what future it wants to make possible, and how it chooses to act. Give it the specificity of the creator's real choices. Make the central idea a short expression of that point of view. Where earlier drafts were sales-led or repeated project status, rewrite them around the creator's intent.
+const manifestoMethod = `Apply this brief to the manifesto field. Before writing, resolve the bracketed values from the creator's audience answer, the saved brief, the brand's public vocabulary and any explicit corrections. If the creator's answer does not specify an audience, use the one in the brief or the saved audience. For an unset owned term, pick one plain word supported by the creator's description. Use only evidenced internal or disallowed terms for the exclusion lists. In the manifesto field include only the finished paragraph, without bracketed placeholders or notes.
+
+Write the brand's manifesto as one paragraph of 110–140 words, spoken by the brand ("we") to [primary audience], using only words that audience would use. Never use internal or trade terms such as [list from brand vocabulary]; name things the way the audience does.
+
+Cover, in whatever order reads best: the change the brand wants to exist, what it does to make that happen, and what it refuses to do.
+
+Rules:
+
+- Assert. No "we believe", "we think", "we aim".
+- Build it from the creator's actual decisions in the brief. Every claim must trace to one. Invent nothing.
+- Include at least one concrete image of the experience and one concrete failure the brand would reject.
+- State each refusal as a specific act, not a value. Do not say the same refusal twice.
+- Use one word for what the brand makes: [owned term]. Never call it [banned terms].
+- End on a concrete image or act. No tagline, no summary line, no sentence that explains the manifesto.
+- Plain sentences. No rhetorical questions, no lists of three adjectives.`;
+
+const bibleMethod = `Write a mission in one sentence that says why the brand exists and what it wants to make possible in people's lives. Make the central idea a short expression of that point of view. Where earlier drafts were sales-led or repeated project status, rewrite them around the creator's intent.
+
+${manifestoMethod}
 
 Produce the 19 supplied sections in order. Give each section one practical example and a meaning link that identifies a face and explains a concrete consequence for the decision in plain language. First explain what someone does with the project in a few plain sentences. Spend the depth on purpose, personality, the organizing idea, boundaries, and the choices they imply. Then derive naming, the brand story, verbal identity, visual identity, sensory expression, and the design system. Show specific treatment of words, color, type, framing, and motion where relevant. For the later audience, category, and positioning chapters, describe how people relate to the brand and what it stands for in its category. Ground factual claims in the supplied sources and keep speculative claims out of the guide. Then translate the identity into experience, production, creative applications, and governance.
 
@@ -392,10 +410,20 @@ function normalizeMeaning(input) {
   return faceIds.includes(face) && consequence.length >= 15 ? { face, consequence } : undefined;
 }
 
-function normalizeBrandBible(raw, draft, direction, publication = false) {
+function normalizeBrandBible(raw, draft, direction, { publication = false, checkManifesto = publication } = {}) {
   const mission = clean(raw?.mission, 300);
-  const manifesto = clean(raw?.manifesto, 1400);
+  const savedManifesto = draft.corrections?.purpose?.manifesto;
+  const manifesto = typeof raw?.manifesto === "string" ? raw.manifesto.trim() : "";
   if (draft.foundation && (!mission || !manifesto)) throw incompleteDraft(["Write a distinct mission and a manifesto."]);
+  if (checkManifesto && !savedManifesto) {
+    const words = [...new Intl.Segmenter(undefined, { granularity: "word" }).segment(manifesto)].filter(({ isWordLike }) => isWordLike).length;
+    if (words < 110 || words > 140 || /\r?\n[^\S\r\n]*\r?\n/.test(manifesto)) {
+      throw incompleteDraft(["Write the manifesto as one paragraph of 110–140 words."]);
+    }
+    if (/\bwe\s+(?:believe|think|aim)\b/i.test(manifesto)) {
+      throw incompleteDraft(["State the brand's choices directly in the manifesto. Remove “we believe”, “we think” and “we aim”."]);
+    }
+  }
   requireBrandEditorialScope([
     raw?.theme?.direction,
     ...array(raw?.sections).flatMap((entry) => [entry?.text, entry?.example, entry?.meaning?.consequence]),
@@ -432,7 +460,7 @@ function normalizeBrandBible(raw, draft, direction, publication = false) {
     name: clean(raw.name, 120) || draft.discovery.brandName,
     idea: draft.corrections?.idea?.text || clean(raw.idea, 260),
     mission: draft.corrections?.purpose?.mission || mission,
-    manifesto: draft.corrections?.purpose?.manifesto || manifesto,
+    manifesto: savedManifesto || (checkManifesto ? manifesto.replace(/[ \t]*\r?\n[ \t]*/g, " ") : manifesto),
     messaging,
     theme: normalizeBrandTheme(raw.theme, direction.theme),
     sections: chapters,
@@ -496,8 +524,8 @@ function normalizeBrandExpression(raw, draft, rich = false) {
   return { faces, words, guidelines, guidelineMeanings, checks, depth };
 }
 
-export function normalizeBrandSystem(raw, draft, direction) {
-  return { ...normalizeBrandBible(raw, draft, direction), ...normalizeBrandExpression(raw, draft) };
+export function normalizeBrandSystem(raw, draft, direction, options) {
+  return { ...normalizeBrandBible(raw, draft, direction, options), ...normalizeBrandExpression(raw, draft) };
 }
 
 async function opus({ system, payload, schema, maxTokens, effort = "medium", strict = true }, accessEnv) {
@@ -598,6 +626,7 @@ async function reason(action, account, workspace, data, body, database, env) {
   const payload = {
     project, brief: draft.brief, creatorAnswers: data.guide?.answers || [], foundation: draft.foundation, axis: discovery.axis, relationships, direction, sources: discovery.sources,
     previousAudience: clean(workspace.segmentation || workspace.audience, 1200), previousPositioning: clean(workspace.positioning, 1200),
+    savedBrandVoice: clean(workspace.voice, 2000),
     corrections, feedback, pinnedArt: pinnedArt ? { theme: pinnedArt.theme, imageDirection: pinnedArt.preview.imagery } : null,
     ownerMethods: methods, note, previous: data.draft.system, requestedSection: editedSection?.id || "",
   };
@@ -639,7 +668,7 @@ async function reason(action, account, workspace, data, body, database, env) {
       draftWithFeedback({
         system: `${houseMethod}\n\n${bibleMethod}\n\n${critiqueMethod}\nUse the supplied design materials for visual facts, and keep the actual palette and font rules in the Visual Guidelines. Keep each section concise, including its example and meaning link.`,
         payload: { ...payload, materials }, schema: bibleSchema, maxTokens: 6500, effort: "low",
-      }, accessEnv, feedback, chapterLines, (value) => normalizeBrandBible(value, draftForValidation, chosenDirection, true)),
+      }, accessEnv, feedback, chapterLines, (value) => normalizeBrandBible(value, draftForValidation, chosenDirection, { publication: true })),
       draftWithFeedback({
         system: `${houseMethod}\n\n${expressionMethod}\n\n${semanticMethod}`,
         payload: { project, creatorAnswers: payload.creatorAnswers, foundation: draft.foundation, relationships, direction: chosenDirection },
@@ -654,7 +683,7 @@ async function reason(action, account, workspace, data, body, database, env) {
         system: `${houseMethod}\n\n${bibleMethod}\n\n${expressionMethod}\n\n${revisionMethod}`,
         payload, schema: systemSchema, maxTokens: 11_200,
       }, accessEnv, feedback, (value) => [...chapterLines(value), ...expressionLines(value)],
-        (value) => normalizeBrandSystem(value, draftForValidation, chosenDirection)),
+        (value) => normalizeBrandSystem(value, draftForValidation, chosenDirection, { checkManifesto: !editedSection || editedSection.id === "purpose" })),
       visualEdit ? prepareDesign() : draft.system?.design,
     ]);
     system = { ...revised, design };
@@ -853,7 +882,7 @@ export async function brandBuilderRequest(account, projectId, body = {}, env = p
     if (!section || !previous || !edit.text || !edit.example) throw fail("Add the revised text and example.");
     const identity = section.id === "purpose" ? {
       ...(hasText(body.mission) ? { mission: clean(body.mission, 300) } : {}),
-      ...(hasText(body.manifesto) ? { manifesto: clean(body.manifesto, 1400) } : {}),
+      ...(hasText(body.manifesto) ? { manifesto: clean(body.manifesto, 4000) } : {}),
     } : {};
     draft.corrections = { ...draft.corrections, [section.id]: { ...draft.corrections?.[section.id], ...edit, ...identity } };
     Object.assign(draft.system, identity);

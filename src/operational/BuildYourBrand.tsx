@@ -398,7 +398,7 @@ function SectionEdit({ section, text, example, purpose, busy, onSave, onRevise }
       {mode === "edit" && <>
         {purpose && <>
           <label className="byb-field"><span>Mission</span><textarea name="mission" rows={2} maxLength={300} defaultValue={purpose.mission || ""} /></label>
-          <label className="byb-field"><span>Manifesto</span><textarea name="manifesto" rows={5} maxLength={1400} defaultValue={purpose.manifesto || ""} /></label>
+          <label className="byb-field"><span>Manifesto</span><textarea name="manifesto" rows={5} maxLength={4000} defaultValue={purpose.manifesto || ""} /></label>
         </>}
         <label className="byb-field"><span>Text</span><textarea rows={4} value={content} onChange={(event) => setContent(event.target.value)} required /></label>
         <label className="byb-field"><span>Example</span><textarea rows={2} value={sample} onChange={(event) => setSample(event.target.value)} required /></label>
@@ -431,9 +431,10 @@ function BrandBible({ system, workspace, belief, sources, image, version, onGuid
   const palette = publicationPalette(system);
   const style = { ...themeStyle({ ...system.theme, ...palette }), ...(fonts.Display ? { "--byb-display-font": fonts.Display } : {}), ...(fonts.Body ? { fontFamily: fonts.Body } : {}) } as CSSProperties;
   const uniqueCopy = publicationEditor();
+  const manifesto = system.manifesto?.trim();
   const headline = uniqueCopy(system.messaging?.primary || system.idea);
   const mission = uniqueCopy(system.mission || belief);
-  const manifesto = uniqueCopy(system.manifesto);
+  uniqueCopy(manifesto);
   const nameUse = uniqueCopy(system.messaging?.nameUse);
   const audienceMessages = system.messaging?.audiences.map((message) => ({ ...message, promise: uniqueCopy(message.promise), proof: uniqueCopy(message.proof) }));
   const chapterCopy = new Map(sectionList.map(({ id }) => {

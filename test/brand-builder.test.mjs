@@ -109,6 +109,19 @@ test("the Brand Bible rejects project status and sales copy while allowing ident
   assert.equal(result.sections.find(({ id }) => id === "purpose").text, founderEdit.text);
 });
 
+test("the generated manifesto must be one paragraph of 110–140 words, while owner corrections stay exact", () => {
+  const raw = fixture();
+  const saved = { ...emptyBrandBuild().draft, discovery: { brandName: raw.name, sources: [] } };
+  const fromManifesto = (manifesto, draft = saved) => normalizeBrandSystem({ ...raw, manifesto }, draft, { theme }, { checkManifesto: true });
+  const written = Array(10).fill("We keep the first cup steady and leave room for surprise.").join(" ");
+  assert.equal(fromManifesto(written).manifesto, written);
+  assert.throws(() => fromManifesto(raw.manifesto), { brandIssue: "incomplete_draft" });
+  assert.throws(() => fromManifesto(written.replace("We keep", "We believe we keep")), { brandIssue: "incomplete_draft" });
+  assert.throws(() => fromManifesto(written.replace("surprise. We", "surprise.\n\nWe")), { brandIssue: "incomplete_draft" });
+  const correction = "We make room for the first cup.";
+  assert.equal(fromManifesto(written, { ...saved, corrections: { purpose: { ...raw.sections[1], manifesto: correction } } }).manifesto, correction);
+});
+
 function founderReading() {
   return {
     origin: "I wanted to make an object that gives the first cup of the day its own moment.",

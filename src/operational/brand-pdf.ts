@@ -247,7 +247,8 @@ export async function createBrandPdf(input: BrandPdfInput, rasterText?: RasterTe
     }
     if (input.kind !== "guidelines" && system.manifesto) {
       await heading("Manifesto", 14);
-      await copy(firstUse(system.manifesto), { size: 12, after: 10 });
+      await copy(system.manifesto, { size: 12, after: 10 });
+      firstUse(system.manifesto);
     }
   }
 
