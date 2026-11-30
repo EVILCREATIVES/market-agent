@@ -1,5 +1,5 @@
 const roles = { primary: "primaryColor", secondary: "secondaryColor", accent: "accentColor", paper: "neutralLightColor", ink: "neutralDarkColor" };
-const text = (value, max = 420) => typeof value === "string" ? value.trim().slice(0, max) : "";
+const text = (value, max = Infinity) => typeof value === "string" ? value.trim().slice(0, max) : "";
 const hex = (value) => /^#[\da-f]{6}$/i.test(value || "") ? value.toLowerCase() : "";
 const list = (value) => Array.isArray(value) ? value : [];
 const ruleSet = (value, keys) => Object.fromEntries(keys.map((key) => [key, text(value?.[key])]));
@@ -22,7 +22,8 @@ export function brandDesignMaterials(workspace, library = []) {
     ...list(workspace.sourceMedia).filter((asset) => /^https:\/\//i.test(asset.url || "")).map((asset) => ({ ...asset, source: "connected" })),
     ...list(library).filter((asset) => asset.status === "ready" && asset.downloadable).map((asset) => ({ ...asset, source: "library", role: asset.summary })),
   ].filter((asset) => asset.kind === "image" && !/favicon|wordmark|\blogo\b|\bicon\b/i.test(`${asset.name} ${asset.role}`))
-    .filter((asset) => ["reuse", "adapt"].includes(asset.recommendation))
+    .filter((asset) => ["reuse", "adapt"].includes(asset.recommendation) || asset.source === "library" && asset.role)
+    .sort((a, b) => Number(b.recommendation === "reuse") - Number(a.recommendation === "reuse"))
     .slice(0, 16).map(({ id, name, role, source }) => ({ id: text(id, 100), name: text(name, 160), role: text(role, 280), source }));
   const logos = list(brand.logoVariants).map(({ name, usage }) => ({ name: text(name, 120), usage }));
   if (!logos.length && brand.logoDataUrl) logos.push({ name: text(brand.logoName, 120) || "Saved brand logo", usage: "primary" });
@@ -67,7 +68,7 @@ export function normalizeVisualGuide(raw, materials, theme) {
       size: numeric(setting.size, 10, 100), lineHeight: numeric(setting.lineHeight, 1, 2), weight: numeric(setting.weight, 100, 900) }];
   });
   return {
-    style: text(raw.style, 100), rationale: text(raw.rationale),
+    style: text(raw.style), rationale: text(raw.rationale),
     logo: ruleSet(raw.logo, ["clearSpace", "minimumSize", "placement", "background", "misuse"]),
     palette: palette.map((color) => ({ ...color, use: colorRules.get(color.role) || "" })),
     typography, references,

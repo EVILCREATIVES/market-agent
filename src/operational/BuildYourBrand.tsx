@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type R
 import { ArrowDown, ArrowRight, ArrowUpRight, Check, CircleAlert, Compass, Download, Eye, LoaderCircle, Maximize2, Pencil, Plus, ScrollText, Sparkles, Trash2, X } from "lucide-react";
 import { apiFetch } from "../auth";
 import { readBrandDraft } from "./brand-draft-read";
-import BrandVisualGuide from "./BrandVisualGuide";
+import BrandVisualGuide, { useSpecimenFonts } from "./BrandVisualGuide";
 import SemanticNetwork from "./SemanticNetwork";
 import questions from "./brand-builder-questions.json";
 import sectionList from "./brand-builder-sections.json";
@@ -10,6 +10,7 @@ import relationships from "./brand-relationships.json";
 import type { BrandBuilderData, BrandDiscovery, BrandFace, BrandFoundation, BrandLesson, BrandMeaning, BrandMethod, BrandPreview, BrandSourceRecord, BrandSystem, BrandTheme } from "./brand-builder-types";
 import type { ProductWorkspace } from "./types";
 import type { BrandPdfKind } from "./brand-pdf";
+import { bibleChapterCopy, brandSourceUrl, faceTitle, publicationEditor, publicationPalette, readableInk } from "./brand-publication";
 import "./build-your-brand.css";
 
 const views = ["Studio", "Brand Bible", "Visual guidelines", "Semantic Cube", "Memory", "Method"] as const;
@@ -26,15 +27,8 @@ const rotations: Record<BrandFace, string> = {
   neither: "rotateX(68deg) rotateY(-18deg)",
 };
 
-function labelFace(face: BrandFace, axis: BrandDiscovery["axis"]) {
-  return {
-    first: axis.first, second: axis.second, both: `${axis.first} + ${axis.second}`,
-    neither: "Neither", "first-contradiction": `${axis.first} under strain`, "second-contradiction": `${axis.second} under strain`,
-  }[face];
-}
-
 function themeStyle(theme: BrandTheme) {
-  return { "--byb-paper": theme.paper, "--byb-ink": theme.ink, "--byb-accent": theme.accent } as CSSProperties;
+  return { "--byb-paper": theme.paper, "--byb-ink": theme.ink, "--byb-accent": theme.accent, "--byb-on-accent": readableInk(theme.ink, theme.accent) } as CSSProperties;
 }
 
 function relationshipTerms(face: BrandFace, axis: BrandDiscovery["axis"]) {
@@ -200,10 +194,7 @@ export default function BuildYourBrand({ workspace, onWorkspaceUpdate, onOpenBra
     try {
       const version = showDraft ? 0 : approved.version;
       const { downloadBrandPdf } = await import("./brand-pdf-download");
-      const { omitted } = await downloadBrandPdf({
-        kind, system: readingSystem, axis: readingAxis, version, foundation: readingFoundation, sources: readingSources || [],
-        focus: version ? data?.focus.filter((item) => item.version === version) : [],
-      }, workspace);
+      const { omitted } = await downloadBrandPdf({ kind, system: readingSystem, version, foundation: readingFoundation, sources: readingSources || [] }, workspace);
       notify(omitted ? "PDF downloaded. It includes captions for images that could not be loaded." : "PDF downloaded.");
     } catch (error) {
       notify(error instanceof Error ? error.message : "The PDF could not be downloaded.");
@@ -286,8 +277,8 @@ export default function BuildYourBrand({ workspace, onWorkspaceUpdate, onOpenBra
       </>}
 
       {["Brand Bible", "Visual guidelines", "Semantic Cube"].includes(currentView) && <>
-        {system && (!system.design || !system.mission || !system.manifesto) && <div className="byb-result-actions">
-          <button className="byb-outline" disabled={guiding || Boolean(busy)} onClick={() => void rewriteFromAnswers()}><Sparkles size={15} /> Rewrite from saved answers</button>
+        {system && currentView === "Brand Bible" && <div className="byb-result-actions">
+          <button className="byb-outline" disabled={guiding || Boolean(busy)} onClick={() => void rewriteFromAnswers()}><Sparkles size={15} /> Rebuild draft from saved answers</button>
         </div>}
         {draftReady && (approved || canApprove) && <div className="byb-result-actions">
           {approved && <div className="byb-version-toggle" aria-label="Brand version">
@@ -300,21 +291,20 @@ export default function BuildYourBrand({ workspace, onWorkspaceUpdate, onOpenBra
           </div>}
         </div>}
         {readingSystem && readingAxis ? <>
-          <div className="byb-export-row">
+          {currentView !== "Semantic Cube" && <div className="byb-export-row">
             <details className="byb-export-menu">
               <summary className="byb-outline"><Download size={15} /> Export PDF</summary>
               <div>{([
-                [currentView === "Brand Bible" ? "bible" : currentView === "Visual guidelines" ? "guidelines" : "cube",
-                  currentView === "Visual guidelines" ? "Visual Guidelines" : currentView],
-                ["all", "Full Brand Book"],
+                [currentView === "Brand Bible" ? "bible" : "guidelines", currentView === "Brand Bible" ? "Brand Bible" : "Visual Guidelines"],
+                ["all", "Bible and Visual Guidelines"],
               ] as [BrandPdfKind, string][]).map(([kind, label]) => <button type="button" key={kind} disabled={Boolean(busy)} onClick={(event) => {
                 event.currentTarget.closest("details")?.removeAttribute("open");
                 void exportPdf(kind);
               }}>{label}</button>)}</div>
             </details>
-          </div>
-          {currentView === "Brand Bible" && <BibleReader system={readingSystem} axis={readingAxis} belief={readingFoundation?.belief} sources={readingSources || []} image={image} version={showDraft ? 0 : approved.version} onGuidelines={() => selectView("Visual guidelines")} />}
-          {currentView === "Visual guidelines" && <BrandVisualGuide system={readingSystem} workspace={workspace} approved={!showDraft} onBrand={onOpenBrand} />}
+          </div>}
+          {currentView === "Brand Bible" && <BibleReader system={readingSystem} workspace={workspace} belief={readingFoundation?.belief} sources={readingSources || []} image={image} version={showDraft ? 0 : approved.version} onGuidelines={() => selectView("Visual guidelines")} />}
+          {currentView === "Visual guidelines" && <BrandVisualGuide system={readingSystem} workspace={workspace} onBrand={onOpenBrand} />}
           {currentView === "Semantic Cube" && <Cube key={`${showDraft ? "draft" : approved.version}-${readingSystem.idea}`} system={readingSystem} axis={readingAxis} foundation={readingFoundation} image={image} initialFace={showDraft ? direction?.focus : data.focus.find((item) => item.version === approved.version && item.context === "Default")?.face}
             applied={showDraft ? [] : data.focus.filter((item) => item.version === approved.version)}
             editable={!showDraft} busy={Boolean(busy)} onApply={(face, context, reason) => command("focus", { face, context, reason, version: approved?.version })} />}
@@ -331,9 +321,10 @@ function EmptyState({ title, children, action }: { title: string; children: Reac
 }
 
 function Sources({ records }: { records: BrandSourceRecord[] }) {
-  return records.length ? <ul className="byb-sources">{records.map((record) => <li key={record.id}>
-    {record.url ? <a href={record.url} target="_blank" rel="noreferrer">{record.label || "Open source"} <ArrowUpRight size={12} /></a> : <span>{record.label}</span>}
-  </li>)}</ul> : null;
+  return records.length ? <ul className="byb-sources">{records.map((record) => {
+    const url = brandSourceUrl(record.url);
+    return <li key={record.id}>{url ? <a href={url} target="_blank" rel="noreferrer">{record.label || "Open source"} <ArrowUpRight size={12} /></a> : <span>{record.label}</span>}</li>;
+  })}</ul> : null;
 }
 
 function SectionEdit({ section, text, example, purpose, busy, onSave, onRevise }: { section: string; text: string; example: string; purpose?: Pick<BrandSystem, "mission" | "manifesto">; busy: boolean; onSave: (details: Record<string, unknown>) => Promise<unknown>; onRevise: (note: string) => Promise<unknown> }) {
@@ -364,7 +355,7 @@ function SectionEdit({ section, text, example, purpose, busy, onSave, onRevise }
   </div>;
 }
 
-interface BibleProps { system: BrandSystem; axis: BrandDiscovery["axis"]; belief?: string; sources: BrandSourceRecord[]; image?: string; version: number; onGuidelines: () => void }
+interface BibleProps { system: BrandSystem; workspace: ProductWorkspace; belief?: string; sources: BrandSourceRecord[]; image?: string; version: number; onGuidelines: () => void }
 
 function BibleReader(props: BibleProps) {
   const [reading, setReading] = useState(false);
@@ -379,28 +370,50 @@ function BibleReader(props: BibleProps) {
   </>;
 }
 
-function BrandBible({ system, axis, belief, sources, image, version, onGuidelines }: BibleProps) {
+function BrandBible({ system, workspace, belief, sources, image, version, onGuidelines }: BibleProps) {
   const [chapter, setChapter] = useState<typeof chapters[number]>("Foundation");
-  return <article className={`byb-bible byb-type-${system.theme.typeStyle} byb-bible-${system.theme.layout} tw:overflow-hidden tw:rounded-2xl`} style={themeStyle(system.theme)}>
+  const fonts = useSpecimenFonts(system, workspace.brand);
+  const palette = publicationPalette(system);
+  const style = { ...themeStyle({ ...system.theme, ...palette }), ...(fonts.Display ? { "--byb-display-font": fonts.Display } : {}), ...(fonts.Body ? { fontFamily: fonts.Body } : {}) } as CSSProperties;
+  const uniqueCopy = publicationEditor();
+  const headline = uniqueCopy(system.messaging?.primary || system.idea);
+  const mission = uniqueCopy(system.mission || belief);
+  const manifesto = uniqueCopy(system.manifesto);
+  const nameUse = uniqueCopy(system.messaging?.nameUse);
+  const audienceMessages = system.messaging?.audiences.map((message) => ({ ...message, promise: uniqueCopy(message.promise), proof: uniqueCopy(message.proof) }));
+  const chapterCopy = new Map(sectionList.map(({ id }) => {
+    const section = system.sections.find((item) => item.id === id);
+    return [id, section && { ...section, text: uniqueCopy(bibleChapterCopy(id, section.text, palette.palette)), example: uniqueCopy(bibleChapterCopy(id, section.example, palette.palette)) }] as const;
+  }));
+  return <article className={`byb-bible byb-type-${system.theme.typeStyle} byb-bible-${system.theme.layout} tw:overflow-hidden tw:rounded-2xl`} style={style}>
     <header className="byb-bible-header tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-3"><span>{system.name}</span><span>Brand Bible · {version ? `Version ${version}` : "Draft"}</span></header>
     <section className="byb-bible-cover">
       <div className="byb-bible-title">
-        <h2>{system.idea}</h2>
-        {system.mission ? <div className="byb-bible-mission"><h3>Mission</h3><p>{system.mission}</p></div> : belief && <p>{belief}</p>}
+        <h2>{headline}</h2>
+        {mission && <div className="byb-bible-mission"><h3>Mission</h3><p>{mission}</p></div>}
         <a className="byb-bible-link" href={system.manifesto ? "#brand-bible-manifesto" : "#brand-bible-chapters"}>Read the brand <ArrowDown size={16} /></a>
       </div>
       {image ? <img loading="lazy" src={image} alt="" className="byb-bible-image" /> : <div className="byb-bible-graphic" aria-hidden="true"><span>{system.name.slice(0, 1)}</span></div>}
     </section>
-    {system.manifesto && <section className="byb-bible-inner byb-bible-manifesto" id="brand-bible-manifesto">
-      <h3>Manifesto</h3><p>{system.manifesto}</p>
+    {manifesto && <section className="byb-bible-inner byb-bible-manifesto" id="brand-bible-manifesto">
+      <h3>Manifesto</h3><p>{manifesto}</p>
+    </section>}
+    {!!audienceMessages?.length && <section className="byb-bible-inner byb-bible-section byb-bible-audience">
+      <h3>Message by audience</h3><div className="byb-audience-messages">
+        {audienceMessages.map(({ audience, promise, proof, sourceIds }) => <article key={audience}><h4>{audience}</h4><p>{promise}</p>
+          {proof && sourceIds.length > 0 && <><p>{proof}</p><Sources records={sources.filter(({ id }) => sourceIds.includes(id))} /></>}</article>)}
+      </div>
     </section>}
     <div className="byb-bible-inner tw:mx-auto tw:w-full" id="brand-bible-chapters">
       <nav aria-label="Brand Bible chapters" className="byb-bible-chapters tw:flex tw:flex-wrap tw:gap-3">{chapters.map((item) => <button key={item} aria-pressed={chapter === item} onClick={() => setChapter(item)}>{chapterLabel[item]}</button>)}</nav>
-      <div className="byb-bible-sections tw:grid tw:gap-8">{sectionList.filter((item) => item.group === chapter).map((item) => {
-        const section = system.sections.find((part) => part.id === item.id);
+      <div className="byb-bible-sections tw:grid tw:gap-8">
+        {chapter === "Identity" && nameUse && <section className="byb-bible-section"><h3>Written name and wordmark</h3><p>{nameUse}</p></section>}
+        {sectionList.filter((item) => item.group === chapter).map((item) => {
+        const section = chapterCopy.get(item.id);
         if (!section) return null;
-        return <section key={item.id} className="byb-bible-section"><h3>{item.title}</h3><div><p>{section.text}</p><blockquote>{section.example}</blockquote>
-          <MeaningNote meaning={section.meaning} axis={axis} />
+        const { text, example } = section;
+        if (!text && !example) return null;
+        return <section key={item.id} className="byb-bible-section"><h3>{item.title}</h3><div>{text && <p>{text}</p>}{example && <blockquote>{example}</blockquote>}
           <Sources records={sources.filter(({ id }) => section.sourceIds.includes(id))} /></div></section>;
       })}</div>
       <button className="byb-bible-link" onClick={onGuidelines}>Open visual guidelines <ArrowUpRight size={16} /></button>
@@ -418,6 +431,7 @@ function Cube({ system, axis, foundation, initialFace, applied, image, editable,
   const [reason, setReason] = useState("");
   const [detail, setDetail] = useState(false);
   const selected = system.faces.find((item) => item.face === face) || system.faces[0];
+  const labelFace = (item: BrandFace) => faceTitle(item, axis, system);
   const hypothetical = face === "neither" || face.endsWith("contradiction");
   const contextNames = [...new Set(["Default", "Homepage", "Limited release", ...applied.map((item) => item.context)])];
   const active = applied.find((item) => item.context.trim().toLowerCase() === context.trim().toLowerCase());
@@ -428,12 +442,12 @@ function Cube({ system, axis, foundation, initialFace, applied, image, editable,
     <div className="byb-cube-grid">
       <div className="byb-cube-stage" style={themeStyle(system.theme)}>
         <div className="byb-cube-perspective" aria-hidden="true"><div className="byb-cube" style={{ transform: rotations[face] }}>
-          {faceOrder.map((item, index) => <div key={item} className={`byb-cube-face byb-cube-face-${index} ${item === face ? "chosen" : ""}`}><span>{labelFace(item, axis)}</span></div>)}
+          {faceOrder.map((item, index) => <div key={item} className={`byb-cube-face byb-cube-face-${index} ${item === face ? "chosen" : ""}`}><span>{labelFace(item)}</span></div>)}
         </div></div>
-        <div className="byb-face-buttons" aria-label="Cube faces">{faceOrder.map((item) => <button key={item} aria-pressed={item === face} onClick={() => { setFace(item); setWord(""); }}>{labelFace(item, axis)}</button>)}</div>
+        <div className="byb-face-buttons" aria-label="Cube faces">{faceOrder.map((item) => <button key={item} aria-pressed={item === face} onClick={() => { setFace(item); setWord(""); }}>{labelFace(item)}</button>)}</div>
       </div>
       <div className="byb-cube-reading">
-        <small>{relationshipTerms(face, axis)}</small><h3>{labelFace(face, axis)}</h3><p>{selected.story}</p>
+        <small>{relationshipTerms(face, axis)}</small><h3>{labelFace(face)}</h3><p>{selected.story}</p>
         {reading && <details className="byb-meaning-note"><summary>What this means for the product</summary><p>{reading.interpretation}</p><p>{reading.consequence}</p></details>}
         <p className="byb-boundary"><b>{hypothetical ? "What to watch for" : "Boundary"}</b> {selected.boundary}</p>
         {linkedSections.length > 0 && <details className="byb-meaning-note"><summary>Decisions shaped by this reading</summary>
@@ -442,7 +456,7 @@ function Cube({ system, axis, foundation, initialFace, applied, image, editable,
       </div>
     </div>
     <SemanticNetwork system={system} axis={axis} face={face} selectedId={word} onSelect={(node) => { setFace(node.face); setWord(node.id); }} />
-    <section className="byb-cube-preview"><header><h3>{hypothetical ? "Identity counterexample" : "Identity study with this focus"}</h3>{active && <span className="byb-status"><Check size={14} /> {active.context} uses {labelFace(active.face, axis)}</span>}</header>
+    <section className="byb-cube-preview"><header><h3>{hypothetical ? "Identity counterexample" : "Identity study with this focus"}</h3>{active && <span className="byb-status"><Check size={14} /> {active.context} uses {labelFace(active.face)}</span>}</header>
       <Artwork theme={system.theme} preview={selected.preview} name={system.name} image={image} />
       {editable && !hypothetical && <div className="byb-apply-focus">
         {detail ? <form onSubmit={async (event) => { event.preventDefault(); if (await onApply(face, context, reason)) { setDetail(false); setReason(""); } }}>
@@ -453,7 +467,7 @@ function Cube({ system, axis, foundation, initialFace, applied, image, editable,
       </div>}
     </section>
     {!!applied.length && <section className="byb-focus-history"><h3>Approved contexts</h3>{applied.map((item) => <button key={item.context} className={context === item.context ? "active" : ""} onClick={() => { setFace(item.face); setWord(""); setContext(item.context); }}>
-      <strong>{item.context}</strong><span>{labelFace(item.face, axis)} · {item.reason}</span><small>{item.author} · {new Date(item.at).toLocaleDateString()}</small>
+      <strong>{item.context}</strong><span>{labelFace(item.face)} · {item.reason}</span><small>{item.author} · {new Date(item.at).toLocaleDateString()}</small>
     </button>)}</section>}
   </section>;
 }

@@ -1,7 +1,8 @@
 import type { RGB } from "pdf-lib";
 import { apiFetch } from "../auth";
-import { brandPdfTitles, createBrandPdf, type BrandPdfInput } from "./brand-pdf";
+import { brandPdfTitles, createBrandPdf, type BrandPdfInput, type PdfBrandFont } from "./brand-pdf";
 import type { BrandLogoVariant, ProductWorkspace } from "./types";
+import { figmaReferences } from "./brand-publication";
 
 const paletteFields = { primary: "primaryColor", secondary: "secondaryColor", accent: "accentColor", paper: "neutralLightColor", ink: "neutralDarkColor" } as const;
 const logoUses: Record<BrandLogoVariant["usage"], string> = {
@@ -54,23 +55,64 @@ async function rasterImage(blob: Blob, transparent: boolean) {
   }
 }
 
+async function loadBrandFonts(input: BrandPdfInput, workspace: ProductWorkspace) {
+  const fonts = new Map<string, PdfBrandFont>();
+  const sources = workspace.brand.fontSources || [];
+  const rules = input.system.design?.typography || [];
+  const cached = new Map<string, Promise<Uint8Array | undefined>>();
+  const request = { credentials: "omit", referrerPolicy: "no-referrer" } as const;
+  const read = async (response?: Response) => {
+    if (!response?.ok || Number(response.headers.get("content-length")) > 3 * 1024 * 1024) return;
+    const buffer = await response.arrayBuffer();
+    if (buffer.byteLength > 3 * 1024 * 1024) return;
+    const bytes = new Uint8Array(buffer);
+    const signature = String.fromCharCode(...bytes.subarray(0, 4));
+    if (signature === "OTTO" || signature === "\u0000\u0001\u0000\u0000") return bytes;
+  };
+  const file = (asset: string, signal: AbortSignal) => apiFetch(`/api/brand-builder?projectId=${encodeURIComponent(workspace.id)}&mode=pdf-image&asset=${encodeURIComponent(asset)}`, { signal }).catch(() => undefined);
+  await Promise.all(rules.map(async ({ family, role, weight }) => {
+    if (!family || !weight) return;
+    const index = sources.findIndex((source) => {
+      const [min, max = min] = (source.weight || "400").split(/\s+/).map(Number);
+      return source.family.toLowerCase() === family.toLowerCase() && /^https:\/\//i.test(source.url) && (!source.style || source.style === "normal") && min <= weight && weight <= max;
+    });
+    const key = `${family}:${weight}`;
+    if (!cached.has(key)) cached.set(key, (async () => {
+      const signal = AbortSignal.timeout(9000);
+      if (index >= 0) {
+        const response = await fetch(sources[index].url, { ...request, signal }).catch(() => undefined);
+        const data = await read(response) || (!response?.ok ? await read(await file(`font:${index}`, signal)) : undefined);
+        if (data) return data;
+      }
+      if (!/^[\p{L}\p{N} -]{1,100}$/u.test(family)) return;
+      return read(await file(`catalog-font:${weight}:${family}`, signal));
+    })().catch(() => undefined));
+    const bytes = await cached.get(key);
+    if (bytes) fonts.set(role, { bytes, family, weight });
+  }));
+  return fonts;
+}
+
 export async function downloadBrandPdf(input: BrandPdfInput, workspace: ProductWorkspace) {
   const variants = workspace.brand.logoVariants.length ? workspace.brand.logoVariants : workspace.brand.logoDataUrl
     ? [{ id: "saved-logo", name: workspace.brand.logoName || input.system.name, url: workspace.brand.logoDataUrl, usage: "primary" as const }] : [];
   const includeGuide = input.kind === "guidelines" || input.kind === "all";
   const selectedLogos = includeGuide ? variants : [variants.find(({ usage }) => usage === "primary") || variants[0]].filter(Boolean);
   const logos = selectedLogos.map(({ id, name, usage }) => ({ id, name, use: logoUses[usage], dark: usage === "dark" }));
+  const coverImage = workspace.sourceMedia.find((asset) => asset.kind === "image" && asset.recommendation === "reuse"
+    && !/\b(?:logo|icon|favicon)\b/i.test(`${asset.name} ${asset.role}`) && /^https:\/\//i.test(asset.url));
   const references = includeGuide ? input.system.design?.references || [] : [];
-  const images = new Map();
+  const deckPreviews = includeGuide || !coverImage ? figmaReferences(workspace.sources || []) : [];
+  const images: NonNullable<BrandPdfInput["images"]> = new Map();
   let omitted = 0;
   const requests = [
     ...selectedLogos.map(({ id, url }) => ({ key: `logo:${id}`, id, url, library: false, transparent: true })),
-    ...references.map((item) => ({
+    ...[...new Map([...references, ...(coverImage ? [{ id: coverImage.id, source: "connected" }] : [])].map((item) => [item.id, item])).values()].map((item) => ({
       key: `photo:${item.id}`, url: workspace.sourceMedia.find(({ id }) => id === item.id)?.url || "",
       library: item.source === "library", id: item.id, transparent: false,
     })),
   ];
-  await Promise.all(requests.map(async (item) => {
+  const [fonts] = await Promise.all([loadBrandFonts(input, workspace), Promise.all(requests.map(async (item) => {
     try {
       const signal = AbortSignal.timeout(12000);
       let response: Response | undefined;
@@ -90,12 +132,18 @@ export async function downloadBrandPdf(input: BrandPdfInput, workspace: ProductW
     } catch {
       omitted += 1;
     }
-  }));
+  })), Promise.all(deckPreviews.map(async (source) => {
+    try {
+      const response = await apiFetch(`/api/brand-builder?projectId=${encodeURIComponent(workspace.id)}&mode=pdf-image&asset=${encodeURIComponent(source.id)}`, { signal: AbortSignal.timeout(11000) });
+      const image = response.ok ? await rasterImage(await response.blob(), false) : undefined;
+      if (image) images.set(source.id, image);
+    } catch { /* An unavailable deck preview is still available as a source link. */ }
+  }))]);
   const palette = Object.entries(paletteFields).flatMap(([role, key]) => {
     const value = workspace.brand[key];
     return /^#[\da-f]{6}$/i.test(value) ? [{ role: role as keyof typeof paletteFields, value }] : [];
   });
-  const bytes = await createBrandPdf({ ...input, logos, images, palette }, drawUnicode);
+  const bytes = await createBrandPdf({ ...input, logos, images, palette, fonts, deckPreviews, coverImageId: coverImage?.id }, drawUnicode);
   const url = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: "application/pdf" }));
   const name = input.system.name.replace(/[\\/:*?"<>|\x00-\x1f]/g, "-").trim().slice(0, 90) || "Brand";
   const edition = input.version ? `v${input.version}` : "Draft";

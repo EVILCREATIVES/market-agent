@@ -145,7 +145,7 @@
 .byb-bible-link { display: inline-flex; align-items: center; gap: 7px; margin-top: 19px; padding: 8px 12px; border: 1px solid currentColor; border-radius: 6px; background: transparent; color: inherit; font-size: 13px !important; font-weight: 650 !important; text-decoration: none; }
 .byb-bible-link:hover { background: var(--byb-ink); color: var(--byb-paper); }
 .byb-bible-image { width: 100%; height: 100%; max-height: 550px; min-height: 210px; object-fit: cover; }
-.byb-bible-graphic { display: grid; place-items: center; background: var(--byb-accent); color: var(--byb-paper); aspect-ratio: auto; min-height: 170px; overflow: hidden; }
+.byb-bible-graphic { display: grid; place-items: center; background: var(--byb-accent); color: var(--byb-on-accent); aspect-ratio: auto; min-height: 170px; overflow: hidden; }
 .byb-bible-graphic span { display: block; opacity: .56; font: 850 clamp(110px,25vw,390px)/.85 var(--byb-display-font); letter-spacing: -.12em; transform: rotate(-14deg) translateX(-7%); }
 .byb-bible-poster .byb-bible-cover { position: relative; grid-template-columns: minmax(0,1fr); }
 .byb-bible-poster .byb-bible-title { position: relative; z-index: 1; max-width: 720px; margin: 18px auto; text-align: center; }
@@ -161,6 +161,12 @@
 .byb-bible-section { display: grid; grid-template-columns: minmax(0,.75fr) minmax(0,1.25fr); gap: 8px 20px; border-top: 1px solid color-mix(in srgb,var(--byb-ink), transparent 75%); padding-top: 12px; }
 .byb-bible-section h3 { font: 650 clamp(16px, 2.3vw, 25px)/1.18 var(--byb-display-font); }
 .byb-bible-section blockquote { border-color: var(--byb-accent); margin-bottom: 0; }
+.byb-audience-messages { display: grid; gap: 14px; }
+.byb-audience-messages article + article { padding-top: 12px; border-top: 1px solid color-mix(in srgb, currentColor, transparent 80%); }
+.byb-audience-messages h4 { font-size: 14px; margin: 0 0 4px; }
+.byb-audience-messages p + p { margin-top: 6px; }
+.byb-bible .byb-bible-audience { margin-left: auto; margin-right: auto; }
+.byb-clear-space { outline: 1px dashed currentColor; outline-offset: 10px; }
 .byb-guidelines { display: grid; gap: 16px; }
 .byb-guide-hero { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 22px; padding: clamp(22px,5vw,58px); border-radius: 12px; background: var(--byb-paper); color: var(--byb-ink); border-top: 5px solid var(--guide-primary); }
 .byb-guide-hero h2 { font-family: var(--guide-display); font-size: clamp(30px,6vw,67px); max-width: 20ch; }
@@ -205,6 +211,18 @@
 .byb-guide-study-copy strong { display: block; font: var(--guide-display-weight) clamp(18px,3.8vw,var(--guide-display-size))/var(--guide-display-leading) var(--guide-display); overflow-wrap: anywhere; }
 .byb-guide-study .byb-guide-study-copy p { font: var(--guide-body-weight) min(var(--guide-body-size), 20px)/var(--guide-body-leading) var(--guide-body); color: inherit; margin-top: 7px; }
 .byb-guide-study-photo { grid-column: span var(--guide-photo-columns); display: block; width: 100%; height: auto; max-height: 230px; object-fit: contain; }
+.byb-guide-study-art { display: grid; place-content: center; aspect-ratio: 1.7; grid-template-columns: repeat(2, 28%); align-content: center; background: color-mix(in srgb, currentColor, transparent 94%); }
+.byb-guide-study-art span { aspect-ratio: 1; display: block; border: 1px solid currentColor; transform: translate(10%, -12%); }
+.byb-guide-study-art span + span { background: var(--byb-accent); border: 0; transform: translate(-10%, 12%); }
+.byb-guide-study--poster .byb-guide-study-art span { border-radius: 50%; }
+.byb-grid-figure { margin: 0 0 14px; }
+.byb-grid-figure figcaption { margin-top: 5px; color: var(--byb-muted); font-size: 12px; }
+.byb-grid-specimen { display: grid; grid-template-columns: repeat(var(--guide-columns), minmax(0, 1fr)); gap: min(var(--guide-gutter), 4%); padding: 12px min(var(--guide-margin), 9%); background: var(--byb-paper); border: 1px solid var(--byb-line); }
+.byb-grid-specimen span { height: 24px; background: color-mix(in srgb, var(--byb-ink), transparent 84%); }
+.byb-contrast { margin-top: 14px; }
+.byb-contrast dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px; }
+.byb-contrast dt { font-weight: 650; }
+.byb-contrast dd { margin: 2px 0 0; }
 .byb-creative-review { border: 1px solid var(--byb-line); border-radius: 12px; background: var(--byb-panel); padding: 12px 16px; margin-bottom: 15px; }
 .byb-creative-review summary { font-weight: 750; }
 .byb-review-grid { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit,minmax(min(100%,240px),1fr)); margin-top: 12px; }

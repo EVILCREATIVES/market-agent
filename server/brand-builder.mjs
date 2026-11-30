@@ -52,6 +52,7 @@ const guidedDraftSchema = object({
 });
 const bibleSchema = object({
   ...strings("name", "idea", "mission", "manifesto"),
+  messaging: object({ ...strings("primary", "nameUse"), audiences: list(object({ ...strings("audience", "promise", "proof"), sourceIds: list(text) })) }),
   theme: themeSchema,
   review: list(object(strings("observation", "why", "proposal"))),
   sections: list(object({ id: choice(...sections.map(({ id }) => id)), ...strings("text", "example"), sourceIds: list(text), meaning: meaningSchema })),
@@ -66,6 +67,7 @@ const expressionSchema = object({
 const systemSchema = object({ ...bibleSchema.properties, ...expressionSchema.properties });
 const semanticSchema = object({
   ...expressionSchema.properties,
+  faces: list(object({ face: choice(...faceIds), ...strings("name", "story", "boundary"), preview: previewSchema })),
   words: list(object({
     ...strings("id", "word", "meaning", "application"), face: choice(...faceIds),
     kind: choice("word", "sign"), term: choice(...terms), form: choice("", ...signForms), links: list(object(strings("id", "reason"))),
@@ -94,20 +96,24 @@ Keep the whole map. Give one reading priority for a specific context when the cr
 
 Keep creator judgment scoped to the project, section, and context where it belongs. Retrieve and apply relevant good and rejected examples. Preserve confirmed statements and exact user corrections. Reject drafts that repeat a recorded mistake, contradict the foundation, or mistake an assumption for proof. Treat owner methods as editorial guidance for each section; they supplement this reasoning process.`;
 
-const foundationMethod = `Reflect the creator's reason for starting in origin. In belief give the point of view, in character describe what it feels like and how it behaves, and in commitment show one decision in making, design, or behavior that protects that belief. Attribute a motive only when the creator said it. Phrase uncertain interpretations as proposals. Derive the square yourself and give a concrete interpretation and consequence for each of the six pairings in the supplied map. Stay with the project's identity and philosophy. Use an earlier foundation and the creator's latest answers to revise what changed and preserve the rest.`;
+const foundationMethod = `Reflect the creator's reason for starting in origin. In belief give the point of view, in character describe what it feels like and how it behaves, and in commitment show one decision in making, design, or behavior that protects that belief. Attribute a motive only when the creator said it. Phrase uncertain interpretations as proposals. Derive the square yourself and give a different consequence for each of the six pairings. Name each pole in two to five words, with neutral language that takes each position seriously. An absence describes a different condition, with its own uses and limitations. Keep the term distinct from its explanation. Stay with the project's identity and philosophy. Use an earlier foundation and the creator's latest answers to revise what changed and preserve the rest.`;
 const identityMethod = `Develop one coherent creative identity rooted in the creator's answers and the foundation. Make one reading the default emphasis while preserving the whole meaning map. In thesis state the belief, in payoff show the character, in tradeoff describe a line it draws, and in proof show a concrete choice about how it is made, used, or designed. Compose one opening spread for the Brand Bible with a short manifesto line, a brief expression of the creator's point of view, and a precise visual cue. Omit sales headlines, promises of results, and calls to action. Use the existing name when known. Describe the audience by their situation and leave out private names and contact details from the brand materials. In reality, explain what the project does, how it is used, and the situation in which it is useful. Keep unanswered facts provisional in the draft rather than inventing a motive or adding homework. Leave openQuestion empty.`;
 
 const bibleMethod = `Write a mission in one sentence that says why the brand exists and what it wants to make possible in people's lives. Write a short manifesto in the brand's own voice about what it believes, what future it wants to make possible, and how it chooses to act. Give it the specificity of the creator's real choices. Make the central idea a short expression of that point of view. Where earlier drafts were sales-led or repeated project status, rewrite them around the creator's intent.
 
 Produce the 19 supplied sections in order. Give each section one practical example and a meaning link that identifies a face and explains a concrete consequence for the decision in plain language. First explain what someone does with the project in a few plain sentences. Spend the depth on purpose, personality, the organizing idea, boundaries, and the choices they imply. Then derive naming, the brand story, verbal identity, visual identity, sensory expression, and the design system. Show specific treatment of words, color, type, framing, and motion where relevant. For the later audience, category, and positioning chapters, describe how people relate to the brand and what it stands for in its category. Ground factual claims in the supplied sources and keep speculative claims out of the guide. Then translate the identity into experience, production, creative applications, and governance.
 
-Use the interview answers concretely. Put what someone actually does with it in project reality. Use the person's situation and needs to describe the audience without including unnecessary personal details or treating one person as representative of a market. Use their current habit, workaround, or alternative as category context. Connect why the creator started to the mission, manifesto, and narrative. Use their refusal as an operating principle, what it must never be mistaken for as a category boundary, and the small detail as a practical example of character.`;
+Use the interview answers concretely. Put what someone actually does with it in project reality. Use the person's situation and needs to describe the audience without including unnecessary personal details or treating one person as representative of a market. Use their current habit, workaround, or alternative as category context. Connect why the creator started to the mission, manifesto, and narrative. Use their refusal as an operating principle, what it must never be mistaken for as a category boundary, and the small detail as a practical example of character.
+
+Write publication-ready copy in the brand's voice. Treat the book as a working reference someone can scan before writing a line or making a layout. Aim for two or three short sentences and one distinct specimen per chapter. Give each core rule, prohibition and example one home. Give the voice a reason to exist, with language someone would enjoy encountering and a distinct expression for a different audience. State writing choices as positive direction and show the exact words in use. Turn interview statements into principles and decisions. Keep reasoning terms, interview attribution, generic agency language, asset housekeeping and raw research notes out of the prose. Read the identity as a whole and resolve conflicting promises, names and design instructions. Describe quality as criteria or design intent unless a source demonstrates the production guarantee. A creative review check is not a claim that every output goes through human review.
+
+Return exactly one primary expression in messaging.primary, preferably the opening line from the chosen direction. A chapter example is an application, not another tagline. Explain written name versus wordmark treatment in messaging.nameUse only when the evidence supports it. For messaging.audiences describe the value the same brand creates for each distinct audience with evidence, including the paying or approving organization when different from the person using it. Give each role a practical benefit, a different reason to care, and language that fits the moment. Use actual source IDs for concrete proof, or leave proof and sourceIds empty. Keep test settings, visual asset measurements and hex codes in the Visual Guidelines. Never convert hypotheses or future ambitions into testimonials, claimed outcomes or current capabilities.`;
 
 const expressionMethod = `Use the supplied creative direction as the basis for seven visual guidelines. For each guideline, identify a face and explain a concrete consequence for the rule in plain language. Build the six cube faces from the fixed relationships supplied. For each give a reading, a boundary, and a short, distinct identity study showing the change from the same artifact. Treat contradictions as diagnostic examples. Give each face two or three vocabulary nodes with real uses and connect all six faces in one graph. Each link must reference a word ID in the output. Connect neighboring faces in the supplied list, or use another connected arrangement you can explain. Do not invent approved assets. Write three to eight useful on-brand review questions.`;
-const revisionMethod = `Preserve unrelated material and explain what should be reviewed downstream. Check the work against applicable editorial lessons, the foundation, and the map.`;
+const revisionMethod = `Preserve unrelated material and explain what should be reviewed downstream. Check the work against applicable editorial lessons, the foundation, and the map. If the edit changes the naming, positioning, or organizing idea, align only the relevant part of the messaging hierarchy.`;
 const critiqueMethod = `Work as a constructive creative director. The founder's stated values are commitments. Claims about how the audience responds and whether an aesthetic expresses those values are hypotheses. Give one or two creative-review notes only where a specific interview answer, reference, or existing choice reveals a material tension or missed opportunity. Say what you observed, why it matters, and one vivid change the owner could test. Offer a concrete improved line, moment, or visual treatment. Skip generic praise and long lists of cautions. If the available evidence gives you nothing specific to challenge, return an empty review.`;
-const visualMethod = `Make a production-ready visual guide a designer can use without the founder present. Name the style and tie it to the brand's point of view. Use the supplied saved palette and logo variants as the working assets. Explain when, where, and how to apply them. Include a measurable clear-space rule, practical minimum screen and print sizes, placement, background pairings and a misuse. For color, give a practical usage rule for primary, paper, and ink and also for every saved role. For typography use only the exact supplied font family names when available and specify Display, Body, Caption with sizes in px, CSS font weights, line-height ratios and usage. Where a file or font is absent, state a proposal rather than inventing an approved asset. For photography specify subject, light, framing, color treatment, and what to reject. Select image reference IDs from the supplied list and describe the technique to take from each. Base observations on reference metadata. Leave the list empty when there are no candidate images. Include hierarchy, graphic elements, and a layout grid using 2–12 columns with gutters of 4–40 px and margins of 8–72 px. Include motion timings and transitions. Finish with two distinct short application compositions and the design rule each demonstrates. Use only a selected reference ID or an empty string in applications. Keep each rule short and actionable. Use the supplied theme, geometry and colors consistently.`;
-const semanticMethod = `Build the six fixed faces as a connected semantic network. Return exactly four nodes per face, two distinct words and two observable signs. Signs may be graphic treatments, forms, framing, space, sound, material or gestures. Assign each node to one of the two terms on its face using the exact term ID. Cover both terms on every face. Supply a form for every sign, and an empty form for words. Give each node a short meaning and a practical use. Link every node by exact ID with specific reasons. Connect all 24 nodes, including links across faces. The relationship is determined from the two term IDs, so write a reason that makes sense for that pair. A shared term gives continuity, opposite terms create tension, a term and its negation expose self-contradiction, and the remaining pairs show implication or subcontrariety. Keep the six short face studies and their boundaries. If the project supports a separate creative tension, name its two poles in depth and provide the eight intersections of those poles with the four primary terms. Each intersection must change how a designer works. Otherwise return empty depth terms and an empty vertices array. Keep nodes and links compact.`;
+const visualMethod = `Give a designer enough information to make a recognizably on-brand piece. Name the style from the chosen direction. Use the supplied palette and logo variants and explain which actual combinations and variants to apply. Give a legibility test for minimum logo size, a clear space rule relative to the mark, placement and misuse. Give a color usage rule for every role; describe low-contrast brand colors as surfaces or decorative marks and reserve text, labels, and links for combinations with at least 4.5:1 contrast. Use the exact supplied font family names where available. For Display, Body and Caption give use and hierarchy, with sizes, weights and leading as proposed settings for the sample compositions. Treat the columns, gutter and margin values as prototype geometry, with a layout principle that also holds across sizes. Use qualitative production rules where a measurement is not documented. No invented pixels, millimeters or timing values presented as confirmed standards. For photography specify subject, lighting, framing and color treatment. Use the supplied asset IDs and describe what the saved metadata actually establishes. Avoid treating illustrative visuals as evidence of real customers or work. Finish with two genuinely different compositions, each with short copy based on the main direction, a practical rule demonstrated, and a selected reference ID when relevant. A composition without reference art must still demonstrate type, layout, contrast and graphic form. Use the supplied theme and its ink and paper consistently.`;
+const semanticMethod = `Build the six fixed faces as a connected semantic network. Give each face a short, memorable name specific to this brand, separate from the technical relationship. No insults, generic metaterm labels or repetition of the two pole names in a long heading. Return exactly four nodes per face, two distinct words and two observable signs. Give each node a concise meaning and a production use. Signs may be graphic treatments, framing, space, sound, material or gestures. Assign each to one of the two terms on its face using exact term IDs, cover both terms, and supply a form for each sign. A node must belong on its own term even when outside the face's story. Give legitimate controls, boundaries, and approvals their neutral meaning; do not place them in the failure mode they prevent. Link every node by exact ID and connect all 24, including across faces. Write a concrete reason for each link and avoid duplicate reciprocal explanations. Give each face a one-sentence reading and a specific diagnostic the reader can use. Skip repetition of the foundation and Bible. Use the same lead idea across studies. If a separate creative tension genuinely changes execution, name its two poles in depth and provide eight short intersections. Otherwise leave depth empty.`;
 
 function ensureBuilderTables(database) {
   if (!schemaByDatabase.has(database)) {
@@ -383,7 +389,7 @@ function normalizeMeaning(input) {
   return faceIds.includes(face) && consequence.length >= 15 ? { face, consequence } : undefined;
 }
 
-function normalizeBrandBible(raw, draft, direction) {
+function normalizeBrandBible(raw, draft, direction, publication = false) {
   const mission = clean(raw?.mission, 300);
   const manifesto = clean(raw?.manifesto, 1400);
   if (draft.foundation && (!mission || !manifesto)) throw incompleteDraft(["Write a distinct mission and a manifesto."]);
@@ -392,21 +398,39 @@ function normalizeBrandBible(raw, draft, direction) {
     ...array(raw?.sections).flatMap((entry) => [entry?.text, entry?.example, entry?.meaning?.consequence]),
   ], [raw?.idea, mission, manifesto]);
   const sourceIds = new Set(draft.discovery.sources.map(({ id }) => id));
+  const validSources = (ids) => [...new Set(array(ids).map(identifier))].filter((source) => sourceIds.has(source)).slice(0, 4);
   const chapters = sections.map(({ id }) => {
     const entry = array(raw?.sections).find((item) => identifier(item?.id) === id);
     const correction = draft.corrections?.[id];
-    return { id, ...cleanObject(correction || entry, ["text", "example"], 2200), sourceIds: correction ? [] : [...new Set(array(entry?.sourceIds).map(identifier))].filter((source) => sourceIds.has(source)).slice(0, 4), meaning: normalizeMeaning(entry?.meaning) };
+    return { id, ...cleanObject(correction || entry, ["text", "example"], 2200), sourceIds: correction ? [] : validSources(entry?.sourceIds), meaning: normalizeMeaning(entry?.meaning) };
   });
   const missing = chapters.filter((chapter) => !chapter.text || !chapter.example || (draft.foundation && !chapter.meaning)).map(({ id }) => id);
   if (missing.length || !hasText(raw?.idea)) throw incompleteDraft(missing.length ? [`Complete the text, example and meaning link for: ${missing.join(", ")}.`] : ["Add the central brand idea."]);
   const review = array(raw?.review).map((entry) => cleanObject(entry, ["observation", "why", "proposal"], 480))
     .filter((entry) => Object.values(entry).every(Boolean)).slice(0, 2);
   requireBrandEditorialScope(review.flatMap((entry) => Object.values(entry)));
+  const messaging = raw?.messaging && {
+    ...cleanObject(raw.messaging, ["primary", "nameUse"], 520),
+    audiences: [...new Map(array(raw.messaging.audiences).flatMap((entry) => {
+      const { audience, promise, proof } = cleanObject(entry, ["audience", "promise", "proof"], 640);
+      const refs = validSources(entry?.sourceIds);
+      return audience && promise ? [[brandContextKey(audience), { audience, promise, proof: refs.length ? proof : "", sourceIds: proof ? refs : [] }]] : [];
+    })).values()].slice(0, 4),
+  };
+  if (publication && (!messaging?.primary || !messaging.audiences.length || /\n/.test(messaging.primary))) {
+    throw incompleteDraft(["Give the brand one primary line and a clear value proposition for each distinct audience."]);
+  }
+  const drafted = chapters.filter(({ id }) => !draft.corrections?.[id]);
+  if (publication && new Set(drafted.map(({ example }) => brandContextKey(example))).size !== drafted.length) {
+    throw incompleteDraft(["Replace repeated examples with a concrete, distinct use case for each chapter."]);
+  }
+  if (messaging) requireBrandEditorialScope([messaging.nameUse, ...messaging.audiences.flatMap(({ promise, proof }) => [promise, proof])], [messaging.primary]);
   return {
     name: clean(raw.name, 120) || draft.discovery.brandName,
     idea: draft.corrections?.idea?.text || clean(raw.idea, 260),
     mission: draft.corrections?.purpose?.mission || mission,
     manifesto: draft.corrections?.purpose?.manifesto || manifesto,
+    messaging,
     theme: normalizeBrandTheme(raw.theme, direction.theme),
     sections: chapters,
     review,
@@ -416,7 +440,7 @@ function normalizeBrandBible(raw, draft, direction) {
 function normalizeBrandExpression(raw, draft, rich = false) {
   const faces = faceIds.map((face) => {
     const item = array(raw?.faces).find((entry) => identifier(entry?.face) === face);
-    return { face, ...cleanObject(item, ["story", "boundary"]), preview: cleanPreview(item?.preview) };
+    return { face, name: clean(item?.name, 160) || undefined, ...cleanObject(item, ["story", "boundary"]), preview: cleanPreview(item?.preview) };
   });
   const words = [...new Map(array(raw?.words).slice(0, 36).filter((item) => faceIds.includes(identifier(item?.face)) && hasText(item.id) && hasText(item.word) && hasText(item.meaning) && hasText(item.application))
     .map((item) => [identifier(item.id), { ...cleanObject(item, ["word", "meaning", "application"]),
@@ -460,6 +484,9 @@ function normalizeBrandExpression(raw, draft, rich = false) {
   if ((draft.foundation && reachableFaces.size !== faceIds.length) || ![...neighboringFaces.values()].some((neighbors) => neighbors.size > 0)) problems.push("Connect the vocabulary across all six faces by referencing word IDs that are present in the response.");
   if (checks.length < 3) problems.push("Provide at least three review questions.");
   if (rich && !completeSemanticNetwork(words)) problems.push("Build one connected network with two words and two signs on each face. Cover both terms on every face and connect each node to the network.");
+  if (rich && (faces.some(({ name }) => !name || name.split(/\s+/).length > 8) || new Set(faces.map(({ name }) => brandContextKey(name))).size !== faceIds.length)) {
+    problems.push("Give the six faces distinct short names in the brand's own language.");
+  }
   const depth = normalizeSemanticDepth(raw?.depth, draft.foundation?.axis);
   if (rich && !depth && (hasText(raw?.depth?.first) || hasText(raw?.depth?.second))) problems.push("Complete all eight intersections for the second tension or leave the optional tension blank.");
   if (problems.length) throw incompleteDraft(problems);
@@ -607,9 +634,9 @@ async function reason(action, account, workspace, data, body, database, env) {
   if (candidate) {
     const [bible, expression, design] = await Promise.all([
       draftWithFeedback({
-        system: `${houseMethod}\n\n${bibleMethod}\n\n${critiqueMethod}\nUse the supplied design materials for visual facts. Keep each section concise, including its example and meaning link.`,
+        system: `${houseMethod}\n\n${bibleMethod}\n\n${critiqueMethod}\nUse the supplied design materials for visual facts, and keep the actual palette and font rules in the Visual Guidelines. Keep each section concise, including its example and meaning link.`,
         payload: { ...payload, materials }, schema: bibleSchema, maxTokens: 6500, effort: "low",
-      }, accessEnv, feedback, chapterLines, (value) => normalizeBrandBible(value, draftForValidation, chosenDirection)),
+      }, accessEnv, feedback, chapterLines, (value) => normalizeBrandBible(value, draftForValidation, chosenDirection, true)),
       draftWithFeedback({
         system: `${houseMethod}\n\n${expressionMethod}\n\n${semanticMethod}`,
         payload: { project, creatorAnswers: payload.creatorAnswers, foundation: draft.foundation, relationships, direction: chosenDirection },
@@ -635,6 +662,7 @@ async function reason(action, account, workspace, data, body, database, env) {
     system.sections = system.sections.map((entry) => entry.id === editedSection.id ? entry : draft.system.sections.find((item) => item.id === entry.id));
     if (editedSection.id !== "idea") system.idea = draft.system.idea;
     if (editedSection.id !== "naming") system.name = draft.system.name;
+    if (draft.system.messaging && !["naming", "idea", "audience", "positioning", "narrative"].includes(editedSection.id)) system.messaging = draft.system.messaging;
     if (editedSection.id !== "purpose") {
       system.mission = draft.system.mission;
       system.manifesto = draft.system.manifesto;

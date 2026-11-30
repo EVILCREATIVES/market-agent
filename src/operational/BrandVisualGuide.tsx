@@ -3,6 +3,7 @@ import { ArrowUpRight } from "lucide-react";
 import { apiFetch } from "../auth";
 import type { BrandReference, BrandSystem, PaletteRole } from "./brand-builder-types";
 import type { ProductWorkspace } from "./types";
+import { colorDirection, contrastRatio, figmaReferences, paletteLabels, proposedSpec, publicationPalette } from "./brand-publication";
 
 const paletteRoles: Record<PaletteRole, { label: string; key: keyof ProductWorkspace["brand"] }> = {
   primary: { label: "Primary", key: "primaryColor" },
@@ -12,7 +13,7 @@ const paletteRoles: Record<PaletteRole, { label: string; key: keyof ProductWorks
   ink: { label: "Dark neutral", key: "neutralDarkColor" },
 };
 const logoUse = { primary: "Primary mark", email: "Email", light: "Light backgrounds", dark: "Dark backgrounds", icon: "Icon", other: "Additional mark" };
-const paletteStatus = { confirmed: "Confirmed in Brand", saved: "Saved in Brand", proposed: "Proposed" };
+const paletteStatus = { confirmed: "Confirmed", saved: "Source material", proposed: "Proposed" };
 
 function useReferenceUrls(references: BrandReference[] | undefined, workspace: ProductWorkspace) {
   const [libraryUrls, setLibraryUrls] = useState<Record<string, string>>({});
@@ -34,7 +35,7 @@ function useReferenceUrls(references: BrandReference[] | undefined, workspace: P
     : workspace.sourceMedia.find(({ id, url }) => id === reference.id && /^https:\/\//i.test(url))?.url;
 }
 
-function useSpecimenFonts(system: BrandSystem, brand: ProductWorkspace["brand"]) {
+export function useSpecimenFonts(system: BrandSystem, brand: ProductWorkspace["brand"]) {
   const [families, setFamilies] = useState<Record<string, string>>({});
   const typography = system.design?.typography;
   useEffect(() => {
@@ -50,7 +51,7 @@ function useSpecimenFonts(system: BrandSystem, brand: ProductWorkspace["brand"])
           && (!font.style || font.style === "normal") && rule.weight >= min && rule.weight <= max;
       });
       const safeFamily = rule.family.replace(/["\\\n\r]/g, "");
-      const alias = `MarketAgentGuide-${index}`;
+      const alias = `MarketAgentGuide-${index}-${rule.weight}-${safeFamily}`;
       if (source) {
         const safeUrl = source.url.replace(/["\\\n\r]/g, "");
         try {
@@ -86,7 +87,33 @@ function Rules({ entries }: { entries: [string, string][] }) {
   return <dl className="byb-spec-rules">{entries.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>;
 }
 
-export default function BrandVisualGuide({ system, workspace, approved, onBrand }: { system: BrandSystem; workspace: ProductWorkspace; approved: boolean; onBrand: () => void }) {
+function DeckPreviews({ projectId, sources }: Pick<ProductWorkspace, "sources"> & { projectId: string }) {
+  const [previews, setPreviews] = useState<{ label: string; url: string; image: string }[]>([]);
+  useEffect(() => {
+    const controller = new AbortController();
+    const urls: string[] = [];
+    setPreviews([]);
+    void Promise.all(figmaReferences(sources).map(async ({ id, label, url }) => {
+      try {
+        const path = `/api/brand-builder?projectId=${encodeURIComponent(projectId)}&mode=pdf-image&asset=${encodeURIComponent(id)}`;
+        const response = await apiFetch(path, { signal: controller.signal });
+        if (!response.ok) return;
+        const blob = await response.blob();
+        if (controller.signal.aborted || !blob.type.startsWith("image/")) return;
+        const image = URL.createObjectURL(blob);
+        urls.push(image);
+        return { label, url, image };
+      } catch { return; }
+    })).then((found) => { if (!controller.signal.aborted) setPreviews(found.filter((item) => item !== undefined)); });
+    return () => { controller.abort(); urls.forEach((url) => URL.revokeObjectURL(url)); };
+  }, [projectId, sources]);
+  return previews.length > 0 ? <section className="byb-guide-card"><h3>Figma references</h3><div className="byb-reference-grid">
+    {previews.map(({ label, image, url }) => <figure key={url}><img src={image} alt={label} loading="lazy" />
+      <figcaption><a href={url} target="_blank" rel="noreferrer">{label} <ArrowUpRight size={13} /></a></figcaption></figure>)}
+  </div></section> : null;
+}
+
+export default function BrandVisualGuide({ system, workspace, onBrand }: { system: BrandSystem; workspace: ProductWorkspace; onBrand: () => void }) {
   const { brand } = workspace;
   const design = system.design;
   const references = design?.references || [];
@@ -97,19 +124,20 @@ export default function BrandVisualGuide({ system, workspace, approved, onBrand 
   const mainLogo = logos.find((logo) => logo.usage === "primary");
   const lightLogo = logos.find((logo) => logo.usage === "light") || mainLogo;
   const darkLogo = logos.find((logo) => logo.usage === "dark");
-  const palette = design?.palette || (Object.entries(paletteRoles) as [PaletteRole, typeof paletteRoles[PaletteRole]][])
+  const savedPalette = (Object.entries(paletteRoles) as [PaletteRole, typeof paletteRoles[PaletteRole]][])
     .flatMap(([role, { key }]) => {
       const value = brand[key];
       return typeof value === "string" && /^#[\da-f]{6}$/i.test(value) ? [{ role, value, origin: "saved" as const, use: "" }] : [];
     });
+  const { palette, paper, ink, accent } = publicationPalette(system, savedPalette);
   const colors = Object.fromEntries(palette.map(({ role, value }) => [role, value]));
   const display = design?.typography.find(({ role }) => role === "Display");
   const body = design?.typography.find(({ role }) => role === "Body");
   const columns = design?.composition.columns || 2;
   const titleColumns = Math.min(columns - 1, Math.ceil(columns * .57));
   const appearance = {
-    "--byb-paper": system.theme.paper, "--byb-ink": system.theme.ink, "--byb-accent": system.theme.accent,
-    "--guide-primary": colors.primary || system.theme.accent,
+    "--byb-paper": paper, "--byb-ink": ink, "--byb-accent": accent,
+    "--guide-primary": colors.primary || accent,
     "--guide-display": fontFamilies.Display || "var(--byb-display-font)",
     "--guide-body": fontFamilies.Body || "var(--byb-display-font)",
     "--guide-display-size": `${display?.size || 32}px`, "--guide-display-weight": display?.weight || 650,
@@ -129,22 +157,28 @@ export default function BrandVisualGuide({ system, workspace, approved, onBrand 
     </nav>}
     <section className="byb-guide-card" id="byb-guide-logo"><h3>Logo and variants</h3>
       {logos.length ? <div className="byb-logo-grid">{logos.map((logo) => <figure key={logo.id}>
-        <div className={logo.usage === "dark" ? "on-dark" : ""}><img src={logo.url} alt={logo.name} /></div>
-        <figcaption><strong>{logoUse[logo.usage]}</strong><span>{logo.name}</span></figcaption>
+        <div className={logo.usage === "dark" ? "on-dark" : ""}><img className={logo.usage === "primary" ? "byb-clear-space" : undefined} src={logo.url} alt={logoUse[logo.usage]} /></div>
+        <figcaption><strong>{logoUse[logo.usage]}</strong>{logo.usage === "primary" && <span>Clear space illustration</span>}</figcaption>
       </figure>)}</div> : <p>Add the logo in Brand to see it applied here.</p>}
-      {design ? <Rules entries={[["Clear space", design.logo.clearSpace], ["Minimum size", design.logo.minimumSize], ["Placement", design.logo.placement], ["Backgrounds", design.logo.background], ["Misuse", design.logo.misuse]]} /> : <p>{system.guidelines.logo}</p>}
+      {design ? <Rules entries={[["Clear space", design.logo.clearSpace], [proposedSpec.test(design.logo.minimumSize) ? "Minimum size to test" : "Minimum size", design.logo.minimumSize], ["Placement", design.logo.placement], ["Backgrounds", design.logo.background], ["Misuse", design.logo.misuse]]} /> : <p>{system.guidelines.logo}</p>}
       <button className="byb-textlink" onClick={onBrand}>Open project Brand <ArrowUpRight size={14} /></button>
     </section>
     <section className="byb-guide-card" id="byb-guide-palette"><h3>Color</h3>
-      <div className="byb-palette">{palette.map(({ role, value, use, origin }) => <figure key={role}>
-        <div style={{ backgroundColor: value }} /><figcaption><strong>{paletteRoles[role].label}</strong><code>{value.toUpperCase()}</code><small>{approved && origin === "proposed" ? "Approved with this guide" : paletteStatus[origin]}</small>{use && <p>{use}</p>}</figcaption>
+      <div className="byb-palette">{palette.map((entry) => <figure key={entry.role}>
+        <div style={{ backgroundColor: entry.value }} /><figcaption><strong>{paletteLabels[entry.role]}</strong><code>{entry.value.toUpperCase()}</code><small>{paletteStatus[entry.origin]}</small>{entry.use && <p>{colorDirection(entry, paper, ink)}</p>}</figcaption>
       </figure>)}</div>
       {!design && <p>{system.guidelines.palette}</p>}
-      {design && colors.ink && colors.ink !== system.theme.ink && <p>The specimens use {system.theme.ink.toUpperCase()} text for contrast on {system.theme.paper.toUpperCase()}.</p>}
+      <details className="byb-contrast"><summary>Text contrast</summary><p>Use foreground and background pairs with a ratio of 4.5:1 or higher for ordinary text.</p>
+        <dl>{palette.flatMap((entry, index) => palette.slice(index + 1).map((other) => {
+          const ratio = contrastRatio(entry.value, other.value);
+          return <div key={`${entry.role}-${other.role}`}><dt>{paletteLabels[entry.role]} / {paletteLabels[other.role]}</dt><dd>{ratio.toFixed(2)}:1 · {ratio >= 4.5 ? "Text" : "Decorative use"}</dd></div>;
+        }))}</dl>
+      </details>
+      {colors.ink !== ink && <p>Specimen text uses {ink.toUpperCase()} for readability on {paper.toUpperCase()}.</p>}
     </section>
     <section className="byb-guide-card" id="byb-guide-type"><h3>Typography</h3>
       {design ? <div className="byb-type-scale">{design.typography.map(({ role, family, origin, size, weight, lineHeight, use }) =>
-        <figure key={role}><figcaption><strong>{role} · {family}</strong><span>{size} px · {weight} weight · {lineHeight} line height{origin === "proposed" && " · Proposed"}</span><p>{use}</p></figcaption>
+        <figure key={role}><figcaption><strong>{role} · {family}</strong><span>{origin === "proposed" ? "Proposed typeface" : "Source typeface"}{size && weight && lineHeight ? ` · Sample settings ${size} px / ${weight} / ${lineHeight}` : ""}</span><p>{use}</p></figcaption>
           {fontFamilies[role] ? <p className="byb-type-sample" style={{ fontFamily: fontFamilies[role], fontSize: size, fontWeight: weight, lineHeight }}>{role === "Display" ? system.idea : system.name}</p>
             : <small>Exact font preview unavailable</small>}</figure>)}</div> : <p>{system.guidelines.type}</p>}
     </section>
@@ -160,9 +194,12 @@ export default function BrandVisualGuide({ system, workspace, approved, onBrand 
         })}</div> : <p>Use these rules as a shooting brief. Add a reference image to Brand or the Content Library to include it in the guide.</p>}
       </> : <p>{system.guidelines.imagery}</p>}
     </section>
+    <DeckPreviews projectId={workspace.id} sources={workspace.sources} />
     {design && <>
       <section className="byb-guide-card" id="byb-guide-layout"><h3>Layout and motion</h3>
-        <Rules entries={[["Grid", `${columns} columns · ${design.composition.gutter} px gutter · ${design.composition.margin} px margin. ${design.composition.grid}`], ["Spacing", design.composition.spacing], ["Hierarchy", design.composition.hierarchy], ["Graphic elements", design.composition.graphics], ["Motion timing", design.motion.timing], ["Transitions", design.motion.transition], ["Motion to avoid", design.motion.avoid]]} />
+        <figure className="byb-grid-figure"><div className="byb-grid-specimen" aria-hidden="true">{Array.from({ length: columns }, (_, i) => <span key={i} />)}</div>
+          <figcaption>{columns}-column layout study · prototype geometry</figcaption></figure>
+        <Rules entries={[[proposedSpec.test(design.composition.grid) ? "Layout settings to test" : "Grid", design.composition.grid], ["Spacing", design.composition.spacing], ["Hierarchy", design.composition.hierarchy], ["Graphic elements", design.composition.graphics], [proposedSpec.test(design.motion.timing) ? "Motion timing to test" : "Motion timing", design.motion.timing], ["Transitions", design.motion.transition], ["Motion to avoid", design.motion.avoid]]} />
       </section>
       <section className="byb-guide-card" id="byb-guide-applications"><h3>Application studies</h3>
         <div className="byb-application-grid">{design.applications.map((application) => {
@@ -171,12 +208,13 @@ export default function BrandVisualGuide({ system, workspace, approved, onBrand 
           const dark = application.layout === "poster" && Boolean(darkLogo);
           const logo = dark ? darkLogo : lightLogo;
           return <figure key={application.format}>
-            <div className={`byb-guide-study byb-guide-study--${application.layout}${dark ? " byb-guide-study--dark" : ""}${url ? "" : " byb-guide-study--text"}`}>
+            <div className={`byb-guide-study byb-guide-study--${application.layout}${dark ? " byb-guide-study--dark" : ""}`}>
               <div className="byb-guide-study-mark">{logo ? <img src={logo.url} alt={logo.name} /> : <span>{system.name}</span>}</div>
               <div className="byb-guide-study-copy"><strong>{application.headline}</strong><p>{application.copy}</p></div>
-              {url && <img className="byb-guide-study-photo" src={url} alt={reference?.name} loading="lazy" referrerPolicy="no-referrer" />}
+              {url ? <img className="byb-guide-study-photo" src={url} alt={reference?.name} loading="lazy" referrerPolicy="no-referrer" />
+                : <div className="byb-guide-study-photo byb-guide-study-art" aria-hidden="true"><span /><span /></div>}
             </div>
-            <figcaption><strong>{application.format}</strong><p>{application.rule}</p>{reference && <a href={`#byb-reference-${reference.id}`}>View the image reference</a>}</figcaption>
+            <figcaption><strong>{application.format}</strong>{!url && <small>Placeholder artwork</small>}<p>{application.rule}</p>{reference && <a href={`#byb-reference-${reference.id}`}>View the image reference</a>}</figcaption>
           </figure>;
         })}</div>
       </section>

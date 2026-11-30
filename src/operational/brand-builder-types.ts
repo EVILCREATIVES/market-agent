@@ -74,6 +74,7 @@ export interface BrandMeaning {
 
 export interface BrandCubeFace {
   face: BrandFace;
+  name?: string;
   story: string;
   boundary: string;
   preview: BrandPreview;
@@ -119,6 +120,11 @@ export interface BrandSystem {
   idea: string;
   mission?: string;
   manifesto?: string;
+  messaging?: {
+    primary: string;
+    nameUse: string;
+    audiences: { audience: string; promise: string; proof: string; sourceIds: string[] }[];
+  };
   review?: { observation: string; why: string; proposal: string }[];
   design?: BrandVisualSystem;
   depth?: { first: string; second: string; vertices: { term: BrandTerm; depth: "first" | "second"; name: string; expression: string }[] };

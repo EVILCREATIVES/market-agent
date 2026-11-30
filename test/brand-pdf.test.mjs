@@ -4,6 +4,7 @@ import { PDFDocument } from "pdf-lib";
 import sections from "../src/operational/brand-builder-sections.json" with { type: "json" };
 import relationships from "../src/operational/brand-relationships.json" with { type: "json" };
 import { brandPdfTitles, createBrandPdf } from "../src/operational/brand-pdf.ts";
+import { bibleChapterCopy, brandSourceUrl, colorDirection, contrastRatio, publicationEditor, publicationPalette } from "../src/operational/brand-publication.ts";
 
 const input = {
   version: 3,
@@ -26,27 +27,48 @@ const input = {
   },
 };
 
-test("each export produces an independently readable PDF and the full book includes all three", async () => {
+test("the PDFs export the Bible and guide without a separate methodology document", async () => {
   const pageCounts = {};
-  for (const kind of ["bible", "guidelines", "cube", "all"]) {
+  assert.deepEqual(Object.keys(brandPdfTitles), ["bible", "guidelines", "all"]);
+  for (const kind of Object.keys(brandPdfTitles)) {
     const bytes = await createBrandPdf({ ...input, kind });
     const doc = await PDFDocument.load(bytes);
     assert.equal(doc.getTitle(), `${input.system.name} - ${brandPdfTitles[kind]}`);
     pageCounts[kind] = doc.getPageCount();
   }
-  assert.ok(pageCounts.bible >= 5);
+  assert.ok(pageCounts.bible >= 2);
   assert.ok(pageCounts.guidelines >= 2);
-  assert.ok(pageCounts.cube >= 8);
-  assert.equal(pageCounts.all, pageCounts.bible + pageCounts.guidelines + pageCounts.cube);
+  assert.ok(pageCounts.all >= pageCounts.bible);
+  assert.ok(pageCounts.all < pageCounts.bible + pageCounts.guidelines + 2);
+});
+
+test("publication uses one palette, checks small-text contrast, and keeps useful source parameters", () => {
+  const system = { ...input.system, design: { palette: [
+    { role: "paper", value: "#faf9f7", origin: "confirmed", use: "Use as the field." },
+    { role: "ink", value: "#1a1a1a", origin: "confirmed", use: "Set body copy in ink." },
+    { role: "primary", value: "#8b9e8a", origin: "confirmed", use: "Apply to small labels and links on paper." },
+  ] } };
+  const check = publicationPalette(system);
+  assert.equal(check.ink, "#1a1a1a");
+  assert.ok(contrastRatio(check.ink, check.paper) >= 4.5);
+  assert.match(colorDirection(check.palette[2], check.paper, check.ink), /graphics or surfaces/);
+  assert.equal(bibleChapterCopy("art", "Ink is #1D1C19.", check.palette), "Ink is #1A1A1A.");
+  assert.equal(brandSourceUrl("https://example.com/design?node-id=3&utm_source=openai&error=cookies_not_supported"), "https://example.com/design?node-id=3");
 });
 
 test("an older brand and long text can be exported without cutting off a chapter", async () => {
   const system = { ...input.system, manifesto: undefined, sections: input.system.sections.map((entry, index) => ({
-    ...entry, text: index === 0 ? "Long visual standard. ".repeat(650) : entry.text,
+    ...entry, text: index === 0 ? Array.from({ length: 450 }, (_, number) => `Visual standard ${number + 1} defines a different context.`).join(" ") : entry.text,
   })) };
   const regular = await PDFDocument.load(await createBrandPdf({ ...input, kind: "bible" }));
   const expanded = await PDFDocument.load(await createBrandPdf({ ...input, kind: "bible", version: 0, system }));
   assert.ok(expanded.getPageCount() > regular.getPageCount());
+});
+
+test("the reader removes repeated passages while retaining new decisions and examples", () => {
+  const read = publicationEditor();
+  assert.equal(read("The creator says that the work should feel inviting. Keep the first line brief."), "The work should feel inviting. Keep the first line brief.");
+  assert.equal(read("Keep the first line brief. Follow it with a concrete action."), "Follow it with a concrete action.");
 });
 
 export { input as sampleBrandPdf };

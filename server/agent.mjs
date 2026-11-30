@@ -3041,6 +3041,15 @@ async function readFigmaPageMetadata(link, signal = AbortSignal.timeout(25_000))
   return { initialData, fileName: normalizeConnectedSourceTitle(fileName, "Figma"), html };
 }
 
+export async function readFigmaSourcePreview(link, signal) {
+  const { hostname, protocol } = new URL(link);
+  if (protocol !== "https:" || !/(^|\.)figma\.com$/i.test(hostname)) return "";
+  const { initialData, html } = await readFigmaPageMetadata(link, signal);
+  if (initialData?.INITIAL_OPTIONS?.request_view_permissions) return "";
+  const preview = initialData?.INITIAL_OPTIONS?.editing_file?.thumbnail_url || readMeta(html, "og:image");
+  return preview && /^https:\/\//i.test(preview) ? preview : "";
+}
+
 async function readPublicSourceTitle(url, fallback) {
   try {
     const response = await safeFetchPublic(url, {
