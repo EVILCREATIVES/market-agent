@@ -1,3 +1,4 @@
+import { modelFor, providerFor } from "./ai-model-catalog.mjs";
 import { getPool } from "./db.mjs";
 
 const MEASUREMENT_KEY = "utility-router-v1";
@@ -28,16 +29,17 @@ export function calculateModelCostMicrousd(usage, pricing = {}) {
 }
 
 export function utilityModelConfiguration(env = process.env) {
-  if (env.OPENAI_API_KEY) {
+  const provider = providerFor(env, "assistant.utility");
+  if (provider === "openai") {
     return {
       provider: "openai",
-      model: env.OPENAI_UTILITY_MODEL || "gpt-6-luna",
+      model: modelFor(env, "assistant.utility", "openai"),
       pricing: {
         inputUsdPerMillion: env.OPENAI_UTILITY_INPUT_USD_PER_MILLION || "0.10",
         outputUsdPerMillion: env.OPENAI_UTILITY_OUTPUT_USD_PER_MILLION || "0.50",
       },
       baseline: {
-        model: env.OPENAI_MODEL || env.AI_MODEL || "gpt-6.1-terra",
+        model: modelFor(env, "project_interface_actions", "openai"),
         pricing: {
           inputUsdPerMillion: env.OPENAI_BASELINE_INPUT_USD_PER_MILLION || "1.00",
           outputUsdPerMillion: env.OPENAI_BASELINE_OUTPUT_USD_PER_MILLION || "5.00",
@@ -45,13 +47,13 @@ export function utilityModelConfiguration(env = process.env) {
       },
     };
   }
-  if (env.GOOGLE_GENERATIVE_AI_API_KEY) {
+  if (provider === "google") {
     return {
       provider: "google",
-      model: env.GOOGLE_UTILITY_MODEL || env.GOOGLE_MODEL || "gemini-3.8-flash",
+      model: modelFor(env, "assistant.utility", "google"),
       pricing: configuredPricing(env.GOOGLE_UTILITY_INPUT_USD_PER_MILLION, env.GOOGLE_UTILITY_OUTPUT_USD_PER_MILLION),
       baseline: {
-        model: env.GOOGLE_MODEL || "gemini-3.8-flash",
+        model: modelFor(env, "project_interface_actions", "google"),
         pricing: configuredPricing(env.GOOGLE_BASELINE_INPUT_USD_PER_MILLION, env.GOOGLE_BASELINE_OUTPUT_USD_PER_MILLION),
       },
     };

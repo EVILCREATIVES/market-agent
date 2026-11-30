@@ -3,8 +3,9 @@ import CloudApp from "./CloudApp";
 import { enableMarketAnalytics, marketAnalyticsPreference, saveMarketAnalyticsPreference } from "./market-analytics";
 
 export default function App() {
-  const publicOptin = window.location.pathname.toLowerCase().startsWith("/join/");
-  return <><CloudApp />{!publicOptin && <AnalyticsConsent />}</>;
+  const pathname = window.location.pathname.toLowerCase();
+  const promptAnalytics = !pathname.startsWith("/join/") && !/^\/admin\/?$/.test(pathname);
+  return <><CloudApp />{promptAnalytics && <AnalyticsConsent />}</>;
 }
 
 function AnalyticsConsent() {

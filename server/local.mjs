@@ -1,9 +1,10 @@
+import { adminRequest } from "./admin.mjs";
 import http from "node:http";
 import { Readable } from "node:stream";
 import { handleUpload } from "@vercel/blob/client";
 import { buildProductBrain, createRunRecord, readConnectedSourceMetadata, refineProductBrain, runMarketingAgent, runProjectConversation } from "./agent.mjs";
 import { approveAssetProposal, cancelAssetProposal, deleteProjectAsset, getProjectAssetPreviewUrl, listProjectAssets, listReadyCampaignAssets, registerLinkedAsset, registerUploadedAsset, serveProjectFile } from "./assets.mjs";
-import { requireUser } from "./auth.mjs";
+import { isAdminOwner, requireUser } from "./auth.mjs";
 import { appendRunForUser, enforceRunBudget, loadApprovedBrandForProject, loadProjectForSectorResearch, loadStateForUser, saveStateForUser, updateRunStatusForUser } from "./db.mjs";
 import { approveMediaJob, cancelMediaJob, listMediaJobs, prepareMediaJob, serveMediaAsset } from "./media.mjs";
 import { cancelManagedSubscription, consumeAiUsage, createManagedSubscription, getManagedSubscriptionStatus } from "./billing.mjs";
@@ -44,6 +45,16 @@ async function readJson(req) {
 
 const server = http.createServer(async (req, res) => {
   const requestUrl = new URL(req.url || "/", `http://localhost:${port}`);
+  if (requestUrl.pathname === "/api/admin") {
+    try {
+      req.query = Object.fromEntries(requestUrl.searchParams);
+      const result = await adminRequest(req, req.method === "POST" ? await readJson(req) : undefined);
+      if (result.cookie) res.setHeader("Set-Cookie", result.cookie);
+      return json(res, 200, result.body);
+    } catch (error) {
+      return json(res, error.statusCode || 500, { error: error.statusCode ? error.message : "Admin settings could not be loaded or saved." });
+    }
+  }
   if (requestUrl.pathname === "/api/brand-builder" && ["GET", "POST"].includes(req.method)) {
     try {
       const account = await requireUser(req);
@@ -145,8 +156,9 @@ const server = http.createServer(async (req, res) => {
 
   if (["GET", "POST"].includes(req.method) && req.url === "/api/state") {
     try {
-      const { userId } = await requireUser(req);
-      if (req.method === "GET") return json(res, 200, await loadStateForUser(userId));
+      const account = await requireUser(req);
+      const { userId } = account;
+      if (req.method === "GET") return json(res, 200, { ...(await loadStateForUser(userId)), adminAccess: isAdminOwner(account) });
       const payload = await readJson(req);
       if (payload.action === "update-run-status") return json(res, 200, await updateRunStatusForUser(userId, payload.runId, payload.status));
       const saved = await saveStateForUser(userId, payload.state, process.env, payload.baseRevision);

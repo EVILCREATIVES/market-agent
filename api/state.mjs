@@ -1,4 +1,4 @@
-import { requireUser } from "../server/auth.mjs";
+import { isAdminOwner, requireUser } from "../server/auth.mjs";
 import { deleteRunForUser, loadStateForUser, saveStateForUser, updateRunStatusForUser } from "../server/db.mjs";
 import { enqueueEnabledRoutineWakes } from "../server/background-queue.mjs";
 import { enqueueScheduledDeliveryWakesForUser } from "../server/delivery.mjs";
@@ -9,14 +9,15 @@ export default async function handler(req, res) {
     return res.status(405).json({ error: "Method not allowed" });
   }
   try {
-    const { userId } = await requireUser(req);
+    const account = await requireUser(req);
+    const { userId } = account;
     if (req.method === "GET") {
       const loaded = await loadStateForUser(userId);
       waitUntil(Promise.all([
         enqueueEnabledRoutineWakes(userId, loaded.state, process.env),
         enqueueScheduledDeliveryWakesForUser(userId, process.env),
       ]).catch(() => undefined));
-      return res.status(200).json(loaded);
+      return res.status(200).json({ ...loaded, adminAccess: isAdminOwner(account) });
     }
     if (req.method === "DELETE") return res.status(200).json(await deleteRunForUser(userId, req.query?.runId || req.body?.runId));
     if (req.body?.action === "update-run-status") return res.status(200).json(await updateRunStatusForUser(userId, req.body?.runId, req.body?.status));

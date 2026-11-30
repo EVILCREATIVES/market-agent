@@ -205,8 +205,6 @@ export interface BrandBuilderData {
   focus: BrandFocus[];
   focusHistory?: BrandFocus[];
   memory: BrandLesson[];
-  canEditMethods: boolean;
-  methods: BrandMethod[];
   guide?: {
     flow?: "interview" | "revision";
     status: "question" | "ready" | "building" | "done";

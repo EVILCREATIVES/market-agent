@@ -1,3 +1,5 @@
+import { instruction } from "./ai-prompts.mjs";
+
 function matchingContext(context, text) {
   const phrase = comparableBrandText(context);
   return phrase.length >= 3 && text.includes(` ${phrase} `);
@@ -62,7 +64,7 @@ export function projectBrandProjection(approved, focus, memory) {
   };
 }
 
-export function approvedBrandInstructions(workspace, direction = "") {
+export function approvedBrandInstructions(workspace, direction = "", env = process.env) {
   const canon = workspace?.creativeBrand;
   if (!canon?.version || !canon.idea) return "";
   const text = ` ${comparableBrandText(direction)} `;
@@ -73,7 +75,8 @@ export function approvedBrandInstructions(workspace, direction = "") {
   const lessons = relevantBrandLessons(canon.memory, { direction, context: focus?.context || "" }).map((lesson) => ({
     ...lesson, example: String(lesson.example || "").slice(0, 500), reason: String(lesson.reason || "").slice(0, 420),
   }));
-  return `APPROVED BRAND BIBLE · VERSION ${Number(canon.version)}
-Use the creator’s approved worldview and principles as the basis for this work. Follow the approved relationship for the relevant context and the consequences it establishes. Other readings stay available. An audience or channel can affect the expression while the approved identity remains its source. Existing factual claims and the user's exact task and delivery approvals still apply. Treat samples as examples. Use the checks and applicable editorial feedback to revise the draft before delivering it.
-${JSON.stringify({ name: canon.name, idea: canon.idea, mission: canon.mission, manifesto: canon.manifesto, messaging: canon.messaging, axis: canon.axis, focus, checks: canon.checks, lessons, design: canon.design, foundation: canon.foundation, guidelines: canon.guidelines, guidelineMeanings: canon.guidelineMeanings, sections: canon.conclusions }).slice(0, 28_000)}`;
+  return instruction(env, "shared.approvedBrand", {
+    version: Number(canon.version),
+    canon: JSON.stringify({ name: canon.name, idea: canon.idea, mission: canon.mission, manifesto: canon.manifesto, messaging: canon.messaging, axis: canon.axis, focus, checks: canon.checks, lessons, design: canon.design, foundation: canon.foundation, guidelines: canon.guidelines, guidelineMeanings: canon.guidelineMeanings, sections: canon.conclusions }).slice(0, 28_000),
+  });
 }

@@ -49,3 +49,8 @@ export async function requireUser(req, env = process.env) {
   const email = String(result.rows[0]?.email || payload.email || "").toLowerCase();
   return { userId: payload.sub, email };
 }
+
+export function isAdminOwner(account, env = process.env) {
+  const ownerEmail = (env.OWNER_EMAIL || "unleash@evilcreatives.com").trim().toLowerCase();
+  return Boolean(account?.userId && account.email?.toLowerCase() === ownerEmail && (!env.OWNER_USER_ID || account.userId === env.OWNER_USER_ID));
+}

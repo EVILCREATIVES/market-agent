@@ -1,9 +1,11 @@
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { LoaderCircle, LockKeyhole } from "lucide-react";
 import BrandLogo from "./BrandLogo";
 import OperationalApp from "./OperationalApp";
 import PublicSite, { isPublicRoute } from "./PublicSite";
 import { authClient, authUrl, canonicalAppOrigin, passwordResetUrl } from "./auth";
+
+const AdminPage = lazy(() => import("./AdminPage"));
 
 export default function CloudApp() {
   const canonicalUrl = getCanonicalUrl();
@@ -31,6 +33,9 @@ function AuthenticatedApp() {
     return <FullScreenMessage icon={<LoaderCircle className="spin" size={24} />} title="Opening your cloud workspace" detail="Checking the secure session…" />;
   }
   if (!session.data) return <AuthScreen />;
+  if (/^\/admin\/?$/i.test(window.location.pathname)) {
+    return <Suspense fallback={<FullScreenMessage icon={<LoaderCircle className="spin" size={24} />} title="Opening admin" detail="Checking access…" />}><AdminPage key={session.data.user.id} /></Suspense>;
+  }
 
   return (
     <OperationalApp

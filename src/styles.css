@@ -3219,3 +3219,5 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   .op-opportunity-tracking > div > div { grid-template-columns:1fr; }
   .op-opportunity-tracking > div em { text-align:left; }
 }
+
+.op-admin-link { text-decoration: none; }

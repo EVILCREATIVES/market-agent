@@ -230,6 +230,7 @@ export default function OperationalApp({ userId, userEmail, onSignOut }: { userI
   const [toast, setToast] = useState<string | null>(null);
   const [health, setHealth] = useState<HealthState>({ checked: false, apiOnline: false, agentConfigured: false, databaseConfigured: false, authConfigured: false, analyticsConfigured: false, mediaConfigured: false, model: "", runtime: "" });
   const [cloudReady, setCloudReady] = useState(false);
+  const [adminAccess, setAdminAccess] = useState(false);
   const [cloudError, setCloudError] = useState("");
   const [cloudSaving, setCloudSaving] = useState(false);
   const cloudRevisionRef = useRef(0);
@@ -269,7 +270,7 @@ export default function OperationalApp({ userId, userEmail, onSignOut }: { userI
   useEffect(() => {
     let active = true;
     const openCloudWorkspace = async () => {
-      let data: { state: AppState; isEmpty: boolean; revision: number } | null = null;
+      let data: { state: AppState; isEmpty: boolean; revision: number; adminAccess?: boolean } | null = null;
       let lastError: Error | null = null;
       for (let attempt = 0; attempt < 3; attempt += 1) {
         try {
@@ -299,6 +300,7 @@ export default function OperationalApp({ userId, userEmail, onSignOut }: { userI
         if (active) {
           setState(next);
           saveState(next, userId);
+          setAdminAccess(data.adminAccess === true);
           setCloudReady(true);
         }
     };
@@ -603,7 +605,7 @@ export default function OperationalApp({ userId, userEmail, onSignOut }: { userI
       </aside>
 
       <main className="op-main">
-        <header className="op-topbar"><button className="op-mobile-menu" onClick={() => setMobileOpen(true)}><Menu size={20} /></button><div className="op-product-state"><span className={completeness >= 60 ? "good" : ""}>{completeness}%</span><div><strong>Brand</strong><small>{completeness >= 60 ? "Ready for grounded work" : "Needs brand context"}</small></div></div><div className="op-topbar__right"><span className={`op-status ${runtimeReady ? "op-status--ready" : ""}`}><i />{runtimeReady ? accessMode === "trial" ? "Demo active" : "Live agent" : "Choose access"}</span><span className="op-cloud-state"><Cloud size={14} />{cloudSaving ? "Saving…" : cloudError ? "Save issue" : "Saved"}</span><button className="op-user-button" title={userEmail} onClick={() => void onSignOut()}><LogOut size={15} /> Sign out</button></div></header>
+        <header className="op-topbar"><button className="op-mobile-menu" onClick={() => setMobileOpen(true)}><Menu size={20} /></button><div className="op-product-state"><span className={completeness >= 60 ? "good" : ""}>{completeness}%</span><div><strong>Brand</strong><small>{completeness >= 60 ? "Ready for grounded work" : "Needs brand context"}</small></div></div><div className="op-topbar__right"><span className={`op-status ${runtimeReady ? "op-status--ready" : ""}`}><i />{runtimeReady ? accessMode === "trial" ? "Demo active" : "Live agent" : "Choose access"}</span><span className="op-cloud-state"><Cloud size={14} />{cloudSaving ? "Saving…" : cloudError ? "Save issue" : "Saved"}</span>{adminAccess && <a className="op-user-button op-admin-link" href="/admin"><ShieldCheck size={15} /> Admin</a>}<button className="op-user-button" title={userEmail} onClick={() => void onSignOut()}><LogOut size={15} /> Sign out</button></div></header>
 
         <div className="op-page">
           {selectedRunId ? <RunDetail run={state.runs.find((run) => run.id === selectedRunId)!} workspace={activeProject} connections={connections} onBack={() => setSelectedRunId(null)} onConnect={() => navigate("integrations")} onStatus={updateRunStatus} onOutput={updateRunOutput} onCampaignUpdate={applyCampaignUpdate} onDelete={deleteRun} notify={notify} /> : <>

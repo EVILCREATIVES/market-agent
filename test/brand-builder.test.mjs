@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import sections from "../src/operational/brand-builder-sections.json" with { type: "json" };
 import relationships from "../src/operational/brand-relationships.json" with { type: "json" };
-import { brandChaptersAfterEdit, emptyBrandBuild, isBrandMethodOwner, normalizeBrandFoundation, normalizeBrandSystem, normalizeBrandTheme, normalizeGuidedDraft, currentBrandGuide, answerBrandQuestion, draftWithFeedback, readSavedBrand } from "../server/brand-builder.mjs";
+import { brandChaptersAfterEdit, emptyBrandBuild, normalizeBrandFoundation, normalizeBrandSystem, normalizeBrandTheme, normalizeGuidedDraft, currentBrandGuide, answerBrandQuestion, draftWithFeedback, readSavedBrand } from "../server/brand-builder.mjs";
 import { approvedBrandInstructions, projectBrandProjection, relevantBrandLessons, repeatedBrandFeedback } from "../server/brand-canon.mjs";
 import { readBrandBuilderSources } from "../server/agent.mjs";
 
@@ -40,7 +40,7 @@ test("reloading an active brand returns its saved answers and revision", async (
       return { rows: [{ revision: 9, data }] };
     },
   };
-  const snapshot = await readSavedBrand(database, "account-1", "project-1", false);
+  const snapshot = await readSavedBrand(database, "account-1", "project-1");
   assert.equal(snapshot.revision, 9);
   assert.equal(snapshot.guide.status, "building");
   assert.deepEqual(snapshot.guide.answers, answers.map(({ question, answer }) => ({ question, answer })));
@@ -301,9 +301,7 @@ test("approved focus and remembered examples resolve by context and version", ()
   ]), []);
 });
 
-test("brand theme protects text contrast and global methods belong to the configured owner", () => {
+test("brand theme protects text contrast", () => {
   assert.equal(normalizeBrandTheme({ paper: "#1b1d1a", ink: "#1b1d1a" }, theme).ink, "#ffffff");
   assert.equal(normalizeBrandTheme({ accent: "url(http://example.com)" }, theme).accent, theme.accent);
-  assert.equal(isBrandMethodOwner("OWNER@example.com", { OWNER_EMAIL: "owner@example.com" }), true);
-  assert.equal(isBrandMethodOwner("not-owner@example.com", { OWNER_EMAIL: "owner@example.com" }), false);
 });

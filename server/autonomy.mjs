@@ -1,3 +1,4 @@
+import { instruction, promptCatalog } from "./ai-prompts.mjs";
 import { appendRunForUser, listScheduledStates, loadStateForUser, markScheduleRunForUser } from "./db.mjs";
 import { createRunRecord, runMarketingAgent } from "./agent.mjs";
 import { loadUserApiEnv } from "./user-api-credentials.mjs";
@@ -37,15 +38,18 @@ async function runAutonomyEntry(entry, env) {
       getConnectionStatus(entry.userId, project.id, env),
       getAgentPerformanceContext(entry.userId, project.id, env).catch(() => ""),
     ]);
+    const direction = schedule.prompt && schedule.prompt !== promptCatalog["agent.dailyPulse"].template
+      ? schedule.prompt
+      : instruction(userApiEnv, "agent.dailyPulse");
     const result = await runMarketingAgent({
       action: schedule.action || "research",
-      prompt: schedule.prompt || "Create today's market pulse.",
+      prompt: direction,
       workspace: { ...project, performanceContext },
       connections,
       useWeb: schedule.useWeb !== false,
       mode: "panel",
     }, userApiEnv);
-    const run = createRunRecord(result, schedule.action || "research", schedule.prompt || "Scheduled market pulse", project.id);
+    const run = createRunRecord(result, schedule.action || "research", direction, project.id);
     if (["prepare", "publish"].includes(schedule.autonomyLevel)) run.status = "Approved";
     await appendRunForUser(entry.userId, run, env);
     let prepared = 0;

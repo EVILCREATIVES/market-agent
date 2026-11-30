@@ -1,3 +1,4 @@
+import { withAiSettings } from "./ai-settings.mjs";
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import { getPool } from "./db.mjs";
 import { getManagedSubscriptionStatus } from "./billing.mjs";
@@ -71,6 +72,7 @@ export async function deleteUserApiCredential(userId, provider, env = process.en
 }
 
 export async function loadUserApiEnv(userId, env = process.env, { brandBuilder = false } = {}) {
+  env = await withAiSettings(env);
   await ensureCredentialsTable(env);
   const result = await getPool(env).query(
     `SELECT provider, encrypted_key

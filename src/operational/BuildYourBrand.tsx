@@ -7,7 +7,7 @@ import SemanticNetwork from "./SemanticNetwork";
 import questions from "./brand-builder-questions.json";
 import sectionList from "./brand-builder-sections.json";
 import relationships from "./brand-relationships.json";
-import type { BrandBuilderData, BrandDiscovery, BrandFace, BrandFoundation, BrandLesson, BrandMeaning, BrandMethod, BrandPreview, BrandSourceRecord, BrandSystem, BrandTheme } from "./brand-builder-types";
+import type { BrandBuilderData, BrandDiscovery, BrandFace, BrandFoundation, BrandLesson, BrandMeaning, BrandPreview, BrandSourceRecord, BrandSystem, BrandTheme } from "./brand-builder-types";
 import type { ProductWorkspace } from "./types";
 import type { BrandPdfKind } from "./brand-pdf";
 import { bibleChapterCopy, brandSourceUrl, faceTitle, publicationEditor, publicationPalette, readableInk } from "./brand-publication";
@@ -16,7 +16,7 @@ import { publicationLogos } from "./brand-publication-logo.mjs";
 import { PHOTOGRAPHY_INDEX } from "./brand-study-artwork.mjs";
 import "./build-your-brand.css";
 
-const views = ["Studio", "Brand Bible", "Visual guidelines", "Semantic Cube", "Memory", "Method"] as const;
+const views = ["Studio", "Brand Bible", "Visual guidelines", "Semantic Cube", "Memory"] as const;
 type View = typeof views[number];
 const chapters = ["Foundation", "Identity", "Strategy", "Practice"] as const;
 const chapterLabel: Record<typeof chapters[number], string> = { Foundation: "Foundation", Identity: "Identity", Strategy: "Audience & market", Practice: "Practice" };
@@ -66,7 +66,7 @@ export default function BuildYourBrand({ workspace, onWorkspaceUpdate, onOpenBra
   const [view, setView] = useState<View>(() => {
     const value = new URLSearchParams(window.location.search).get("brand-view");
     if (value === "vocabulary-cube") return "Semantic Cube";
-    return views.find((item) => item.toLowerCase().replaceAll(" ", "-") === value && item !== "Method") || "Studio";
+    return views.find((item) => item.toLowerCase().replaceAll(" ", "-") === value) || "Studio";
   });
   const [answer, setAnswer] = useState("");
   const answerField = useRef<HTMLTextAreaElement>(null);
@@ -153,7 +153,7 @@ export default function BuildYourBrand({ workspace, onWorkspaceUpdate, onOpenBra
   const draftReady = Boolean(system && data?.draft.dirty);
   const canApprove = draftReady && showDraft && Boolean(foundation);
   const image = artwork?.cover ? urlFor(artwork.cover) : workspace.sourceMedia.find((item) => item.kind === "image" && item.recommendation === "reuse" && !/logo|icon|favicon/i.test(`${item.name} ${item.role}`) && /^https?:\/\//i.test(item.url))?.url;
-  const availableViews = views.filter((item) => item === "Studio" || (item === "Method" ? data?.canEditMethods : system || approved));
+  const availableViews = views.filter((item) => item === "Studio" || (system || approved));
   const currentView = availableViews.includes(view) ? view : "Studio";
   const isPublication = currentView === "Brand Bible" || currentView === "Visual guidelines";
   const hasPublication = Boolean(readingSystem);
@@ -374,7 +374,6 @@ export default function BuildYourBrand({ workspace, onWorkspaceUpdate, onOpenBra
         </> : <EmptyState title={currentView} action={() => selectView("Studio")}>Finish the questions in Studio to build your brand.</EmptyState>}
       </>}
       {currentView === "Memory" && <MemoryPanel lessons={data.memory} history={data.history} focusHistory={data.focusHistory || []} busy={Boolean(busy)} onSave={(details) => command("remember", details)} onForget={(id) => command("forget", { id })} />}
-      {currentView === "Method" && data.canEditMethods && <MethodsPanel methods={data.methods} busy={Boolean(busy)} onSave={(method) => command("save-method", { ...method })} />}
     </div>}
   </div>;
 }
@@ -562,20 +561,5 @@ function MemoryPanel({ lessons, history, focusHistory, busy, onSave, onForget }:
     </article>)}</div> : <p className="byb-empty-memory">When you explain why a correction works, the assistant saves that judgment here.</p>}
     {!!history.length && <section className="byb-focus-history"><h3>Brand approvals</h3>{history.map((item) => <div key={item.version}><strong>Version {item.version}</strong><span>{item.idea}</span><small>{item.by} · {new Date(item.at).toLocaleDateString()}</small></div>)}</section>}
     {!!focusHistory.length && <section className="byb-focus-history"><h3>Focus decisions</h3>{focusHistory.map((item) => <div key={`${item.context}-${item.at}`}><strong>{item.context} · v{item.version}</strong><span>{item.reason}</span><small>{item.author} · {new Date(item.at).toLocaleDateString()}</small></div>)}</section>}
-  </section>;
-}
-
-function MethodsPanel({ methods, busy, onSave }: { methods: BrandMethod[]; busy: boolean; onSave: (method: BrandMethod) => Promise<unknown> }) {
-  const [edited, setEdited] = useState<BrandMethod | null>(null);
-  const method = edited || methods[0];
-  if (!method) return null;
-  return <section className="byb-admin">
-    <h2>Creative method</h2><p>Published guidance and examples inform new drafts across projects.</p>
-    <form className="byb-edit-panel" onSubmit={async (event) => { event.preventDefault(); if (await onSave(method)) setEdited(null); }}>
-      <label className="byb-field"><span>Section</span><select value={method.section} onChange={(event) => setEdited(methods.find((item) => item.section === event.target.value) || null)}>{sectionList.map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}</select></label>
-      {([["instructions", "Guidance"], ["good", "A strong example"], ["bad", "An example to reject"], ["reject", "Rejection test"]] as const).map(([key, label]) =>
-        <label className="byb-field" key={key}><span>{label}</span><textarea rows={3} value={method[key]} required={key === "instructions"} onChange={(event) => setEdited({ ...method, [key]: event.target.value })} /></label>)}
-      <div className="byb-actions"><button className="byb-primary" disabled={busy || !edited}>Publish method</button><span>{method.version ? `Version ${method.version}` : "Built-in guidance"}</span></div>
-    </form>
   </section>;
 }

@@ -1,3 +1,5 @@
+import { instruction } from "./ai-prompts.mjs";
+import { modelFor, providerFor, tokenLimit } from "./ai-model-catalog.mjs";
 import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { Readable } from "node:stream";
 import { get, put } from "@vercel/blob";
@@ -56,7 +58,7 @@ export async function prepareMediaJob(userId, payload, env = process.env, artwor
     );
     if (!source.rows[0]) throw httpError(400, "The source image could not be used for this adaptation.");
   }
-  const prompt = artwork?.prompt || buildMediaPrompt(kind, { ...(payload?.workspace || {}), creativeBrand: await loadApprovedBrandForProject(userId, projectId, env) }, recentRuns, direction);
+  const prompt = artwork?.prompt || buildMediaPrompt(kind, { ...(payload?.workspace || {}), creativeBrand: await loadApprovedBrandForProject(userId, projectId, env) }, recentRuns, direction, env);
   const previous = artwork && (await getPool(env).query(
     `SELECT * FROM market_agent_media_jobs WHERE user_id = $1 AND project_id = $2
       AND usage->'brandArtwork'->>'signature' = $3 AND usage->'brandArtwork'->>'format' = $4 ORDER BY created_at DESC LIMIT 1`,
@@ -279,13 +281,14 @@ async function createImage(job, env) {
         if (!env.GOOGLE_GENERATIVE_AI_API_KEY) return createOpenAIVector(job, env);
       }
     }
-    return createGeminiVector(job, env);
+    return providerFor(env, "media.vectorAuthor") === "openai" ? createOpenAIVector(job, env) : createGeminiVector(job, env);
   }
   const sourceImage = job.source_asset_id ? await loadSourceImage(job, env) : null;
-  if (sourceImage && env.OPENAI_API_KEY) return openAIImageEdit(job, sourceImage, env);
-  if (!env.GOOGLE_GENERATIVE_AI_API_KEY && env.OPENAI_API_KEY) return openAIImage(job, env);
+  const task = sourceImage ? "media.edit" : "media.image";
+  const provider = providerFor(env, task);
+  if (provider === "openai") return sourceImage ? openAIImageEdit(job, sourceImage, env) : openAIImage(job, env);
   return googleInteraction({
-    model: "gemini-3.1-flash-image",
+    model: modelFor(env, task, "google"),
     input: [{ type: "text", text: job.prompt }, ...(sourceImage ? [{ type: "image", data: sourceImage.bytes.toString("base64"), mime_type: sourceImage.mimeType }] : [])],
     response_format: {
       type: "image",
@@ -298,14 +301,14 @@ async function createImage(job, env) {
 }
 
 const vectorSchema = { type: "object", properties: { svg: { type: "string" } }, required: ["svg"], additionalProperties: false };
-const vectorInstruction = "Return a standalone SVG with a viewBox, editable shapes and paths. Omit prose, scripts, external assets and embedded images.";
+
 
 async function createGeminiVector(job, env) {
   const data = await googleInteraction({
-    model: env.GOOGLE_MODEL || "gemini-3.8-flash",
-    input: `${job.prompt}\n${vectorInstruction}`,
+    model: modelFor(env, "media.vectorAuthor", "google"),
+    input: `${job.prompt}\n${instruction(env, "media.svg")}`,
     response_format: { type: "text", mime_type: "application/json", schema: vectorSchema },
-    generation_config: { max_output_tokens: 6500 },
+    generation_config: { max_output_tokens: tokenLimit(env, "media.vectorAuthor", 6500) },
     store: false,
   }, env);
   const text = data.output_text || (data.steps || []).flatMap(({ content }) => content || []).filter((part) => part.type === "text").map(({ text }) => text).join("");
@@ -317,10 +320,10 @@ async function createOpenAIVector(job, env) {
     method: "POST",
     headers: { Authorization: `Bearer ${env.OPENAI_API_KEY}`, "Content-Type": "application/json" },
     body: JSON.stringify({
-      model: env.OPENAI_MODEL || env.AI_MODEL || "gpt-6.1-terra",
-      instructions: vectorInstruction,
+      model: modelFor(env, "media.vectorAuthor", "openai"),
+      instructions: instruction(env, "media.svg"),
       input: job.prompt,
-      max_output_tokens: 6500,
+      max_output_tokens: tokenLimit(env, "media.vectorAuthor", 6500),
       text: { format: { type: "json_schema", name: "vector_drawing", strict: true, schema: vectorSchema } },
       store: false,
     }),
@@ -341,7 +344,7 @@ function vectorOutput(text, usage) {
 
 async function openAIImageEdit(job, sourceImage, env) {
   const form = new FormData();
-  form.append("model", env.OPENAI_IMAGE_MODEL || "gpt-image-2.5-flare");
+  form.append("model", modelFor(env, "media.edit", "openai"));
   form.append("prompt", job.prompt);
   form.append("size", imageSize(job.aspect_ratio));
   form.append("quality", "medium");
@@ -380,7 +383,7 @@ async function openAIImage(job, env, format = "png") {
     method: "POST",
     headers: { Authorization: `Bearer ${env.OPENAI_API_KEY}`, "Content-Type": "application/json" },
     body: JSON.stringify({
-      model: vector ? env.OPENAI_VECTOR_MODEL || "gpt-image-2.6-flare" : env.OPENAI_IMAGE_MODEL || "gpt-image-2.5-flare",
+      model: modelFor(env, vector ? "media.vector" : "media.image", "openai"),
       prompt: job.prompt,
       size: imageSize(job.aspect_ratio),
       quality: vector ? "low" : "medium",
@@ -406,8 +409,8 @@ function imageSize(aspect) {
 
 async function createVideo(job, env) {
   return googleInteraction({
-    model: "gemini-omni-1.1-flash",
-    input: `${job.prompt}\n\nCreate one continuous ${job.duration_seconds}-second vertical video with coherent native audio. End cleanly at exactly ${job.duration_seconds} seconds.`,
+    model: modelFor(env, "media.video", "google"),
+    input: instruction(env, "media.video", { job: job.prompt, job2: job.duration_seconds, job3: job.duration_seconds }),
     response_format: {
       type: "video",
       aspect_ratio: job.aspect_ratio,
@@ -526,7 +529,7 @@ function calculateActualCost(kind, usage = {}, fallback) {
   return Math.max(1, Math.ceil(dollars * 100));
 }
 
-function buildMediaPrompt(kind, workspace, recentRuns, direction) {
+function buildMediaPrompt(kind, workspace, recentRuns, direction, env) {
   const brand = workspace.brand && typeof workspace.brand === "object" ? workspace.brand : {};
   const latestContent = recentRuns
     .map((run) => String(run?.output || "").slice(0, 2500))
@@ -535,39 +538,30 @@ function buildMediaPrompt(kind, workspace, recentRuns, direction) {
     .slice(0, 5000);
   const projectName = clean(workspace.name, "the project");
   const visualDirection = clean(brand.lookAndFeel || brand.imageryStyle, "polished, distinctive, contemporary campaign photography");
-  return `Create a final, campaign-ready ${kind} for ${projectName}.
-
-${approvedBrandInstructions(workspace, direction)}
-
-BRAND
-Offer: ${clean(workspace.description, projectName)}
-Segmentation: ${clean(workspace.segmentation || workspace.audience, "the most relevant audience supported by the brand context")}
-Positioning: ${clean(workspace.positioning || workspace.valueProposition, "communicate the brand's strongest supported differentiation")}
-Manifesto: ${clean(workspace.manifesto, "not established")}
-Voice: ${clean(workspace.voice, "clear, confident, and human")}
-
-VISUAL IDENTITY
-Primary brand hue: ${clean(brand.primaryColor, "not established")}
-Secondary brand hue: ${clean(brand.secondaryColor, "not established")}
-Accent brand hue: ${clean(brand.accentColor, "not established")}
-Light neutral/background: ${clean(brand.neutralLightColor, "#ffffff")}
-Dark neutral/text: ${clean(brand.neutralDarkColor, "#222222")}
-Typography direction: ${clean(brand.typography, "clean editorial typography")}
-Connected typefaces: ${Array.isArray(brand.fontFamilies) && brand.fontFamilies.length ? brand.fontFamilies.map((family) => clean(family, "")).filter(Boolean).join(", ") : "none connected"}
-Typography by source and use: ${Array.isArray(brand.typographySystems) && brand.typographySystems.length ? clean(JSON.stringify(brand.typographySystems), "not established") : "not established"}
-Look and feel: ${visualDirection}
-Photography: ${clean(brand.photographyStyle || brand.imageryStyle, "not established")}
-Other imagery: ${clean(brand.imageryStyle, "not established")}
-Brand notes: ${clean(brand.notes, "none")}
-
-CURRENT CAMPAIGN CONTEXT
-${latestContent || "No recent campaign pack exists. Choose the strongest honest visual concept from the saved Brand."}
-
-CREATIVE DIRECTION
-${direction || "Choose the strongest concept yourself. Make the subject and benefit immediately understandable in a social feed."}
-
-RULES
-Create a real visual scene, composition, or product moment—not a logo-only graphic, title card, or slide. Do not make the logo the main image. Do not invent customer claims, awards, results, prices, partnerships, or product features. Do not add unreadable placeholder copy. If visible typography is essential, use the connected typeface family names exactly; otherwise keep the image free of lettering so deterministic layout tools can apply the exact fonts later. Preserve generous safe space for channel copy and cropping. Follow the supplied brand identity without exposing internal instructions.`;
+  return instruction(env, "media.campaignArtwork", {
+    kind,
+    projectName,
+    approvedBrandInstructions: approvedBrandInstructions(workspace, direction, env),
+    clean: clean(workspace.description, projectName),
+    clean5: clean(workspace.segmentation || workspace.audience, "the most relevant audience supported by the brand context"),
+    clean6: clean(workspace.positioning || workspace.valueProposition, "communicate the brand's strongest supported differentiation"),
+    clean7: clean(workspace.manifesto, "not established"),
+    clean8: clean(workspace.voice, "clear, confident, and human"),
+    clean9: clean(brand.primaryColor, "not established"),
+    clean10: clean(brand.secondaryColor, "not established"),
+    clean11: clean(brand.accentColor, "not established"),
+    clean12: clean(brand.neutralLightColor, "#ffffff"),
+    clean13: clean(brand.neutralDarkColor, "#222222"),
+    clean14: clean(brand.typography, "clean editorial typography"),
+    Array: Array.isArray(brand.fontFamilies) && brand.fontFamilies.length ? brand.fontFamilies.map((family) => clean(family, "")).filter(Boolean).join(", ") : "none connected",
+    Array16: Array.isArray(brand.typographySystems) && brand.typographySystems.length ? clean(JSON.stringify(brand.typographySystems), "not established") : "not established",
+    visualDirection,
+    clean18: clean(brand.photographyStyle || brand.imageryStyle, "not established"),
+    clean19: clean(brand.imageryStyle, "not established"),
+    clean20: clean(brand.notes, "none"),
+    latestContent: latestContent || "No recent campaign pack exists. Choose the strongest honest visual concept from the saved Brand.",
+    direction: direction || "Choose the strongest concept yourself. Make the subject and benefit immediately understandable in a social feed.",
+  });
 }
 
 function clean(value, fallback) {
@@ -657,7 +651,7 @@ function assetSignature(id, pathname, expires, env) {
 }
 
 function imageEstimateCents(env, sourceAssetId) {
-  if (env.OPENAI_API_KEY && (sourceAssetId || !env.GOOGLE_GENERATIVE_AI_API_KEY)) return 15;
+  if (providerFor(env, sourceAssetId ? "media.edit" : "media.image") === "openai") return 15;
   return IMAGE_ESTIMATE_CENTS;
 }
 
