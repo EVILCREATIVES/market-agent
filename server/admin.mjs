@@ -6,6 +6,7 @@ import { getPool } from "./db.mjs";
 import { describeAiSettings, normalizeAiSettings, readAiSettings, saveAiSettings, settingsError } from "./ai-settings.mjs";
 import { ensureBuilderTables, readMethods, saveMethod } from "./brand-builder.mjs";
 import { previewCreativePrompt } from "./admin-prompt-preview.mjs";
+import { createModelVerifier, verifyModelChanges } from "./model-verification.mjs";
 import { loadUserApiEnv } from "./user-api-credentials.mjs";
 
 const derive = promisify(scrypt);
@@ -103,6 +104,9 @@ export async function adminRequest(req, body, env = process.env) {
     return { body: { ...current, history: revisions, methods, catalog: describeAiSettings(env, accountEnv, brandEnv) } };
   }
   if (req.method !== "POST") throw settingsError(405, "Method not allowed.");
+  if (body?.action === "verify-model") {
+    return { body: await createModelVerifier(account.userId, env)(body) };
+  }
   if (body?.action === "preview-system") {
     if (typeof body.id !== "string" || !canAssembleSystemPrompt(body.id)) throw settingsError(400, "Choose a system prompt.");
     const settings = normalizeAiSettings({ prompts: body.prompts, behavior: body.behavior });
@@ -114,6 +118,8 @@ export async function adminRequest(req, body, env = process.env) {
   }
   if (body?.action === "save-method") return { body: await saveMethod(database, account, body) };
   if (body?.action === "publish" || body?.action === "restore") {
+    const current = await readAiSettings(database);
+    if (current.revision !== body.revision) throw settingsError(409, "Configuration changed in another tab. Reload before publishing.");
     let settings = body.settings;
     if (body.action === "restore") {
       if (body.restoreRevision === 0) settings = {};
@@ -123,7 +129,10 @@ export async function adminRequest(req, body, env = process.env) {
         settings = row.settings;
       }
     }
-    const saved = await saveAiSettings(database, account, body.revision, settings);
+    const normalized = normalizeAiSettings(settings);
+    const modelEnv = { ...env, MARKET_AGENT_AI_SETTINGS: current.settings };
+    await verifyModelChanges(current.settings, normalized, createModelVerifier(account.userId, modelEnv));
+    const saved = await saveAiSettings(database, account, body.revision, normalized);
     return { body: { ...saved, history: await history(database) } };
   }
   throw settingsError(400, "Choose an admin action.");

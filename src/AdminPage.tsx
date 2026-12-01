@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useId, useState, type FormEvent } from "react";
 import { ArrowLeft, Check, CircleAlert, History, LoaderCircle, LockKeyhole, RotateCcw, ShieldCheck } from "lucide-react";
 import { apiFetch } from "./auth";
 import BrandLogo from "./BrandLogo";
@@ -247,7 +247,7 @@ function TaskEditor({ task, catalog, published, draft, setDraft, requestUnlock }
       {model && <details className="ma-admin-disclosure">
         <summary>Change models and generation settings</summary>
         {models.length > 1 && <TabRow label="Model routes" items={models} selected={model.id} onSelect={setModelId} />}
-        <ModelEditor key={model.id} entry={model} value={draft.models?.[model.id] || {}} onChange={(value) => setDraft((current) => ({
+        <ModelEditor key={model.id} entry={model} value={draft.models?.[model.id] || {}} requestUnlock={requestUnlock} onChange={(value) => setDraft((current) => ({
           ...current, models: changed(current.models, model.id, Object.keys(value).length ? value : undefined),
         }))} />
       </details>}
@@ -375,7 +375,9 @@ function RuleSettings({ entries, draft, setDraft }: { entries: BehaviorEntry[]; 
   </section>;
 }
 
-function ModelEditor({ entry, value, onChange }: { entry: ModelEntry; value: ModelSettings; onChange: (value: ModelSettings) => void }) {
+function ModelEditor({ entry, value, onChange, requestUnlock }: {
+  entry: ModelEntry; value: ModelSettings; onChange: (value: ModelSettings) => void; requestUnlock: (cause: unknown) => void;
+}) {
   const providers = Object.keys(entry.defaults) as Provider[];
   function change<K extends keyof ModelSettings>(key: K, next: ModelSettings[K]) {
     const updated = { ...value };
@@ -390,14 +392,50 @@ function ModelEditor({ entry, value, onChange }: { entry: ModelEntry; value: Mod
     {entry.parallel ? <p>Each connected reviewer runs independently.</p> : providers.length > 1 && <label className="ma-admin-field">Preferred provider<select value={value.preferred || ""} onChange={(event) => change("preferred", (event.target.value || undefined) as Provider | undefined)}>
       <option value="">Choose automatically</option>{providers.map((provider) => <option value={provider} key={provider}>{providerNames[provider]}</option>)}
     </select></label>}
-    {providers.map((provider) => <label className="ma-admin-field" key={provider}>{providerNames[provider]} model
-      <input spellCheck={false} maxLength={100} placeholder={entry.defaults[provider]} value={value[provider] || ""} onChange={(event) => change(provider, event.target.value.trim())} />
-      <small>{entry.available.includes(provider) ? "Available on your account" : "Unavailable on your account"} · Built-in model {entry.defaults[provider]}</small>
-    </label>)}
+    <p>Enter the API model ID from the provider. You can verify it here, and publishing checks each changed ID before activating it.</p>
+    {providers.map((provider) => <ModelIdField key={provider} entry={entry} provider={provider} value={value[provider] || ""}
+      requestUnlock={requestUnlock} onChange={(model) => change(provider, model.trim())} />)}
     {!entry.media && <label className="ma-admin-field">Maximum output tokens<input type="number" min={256} max={24000} step={1} placeholder="Use the task default" value={value.maxTokens ?? ""} onChange={(event) => change("maxTokens", event.target.value ? event.target.valueAsNumber : undefined)} /></label>}
     {entry.reasoning && <label className="ma-admin-field">Claude reasoning effort<select value={value.effort || ""} onChange={(event) => change("effort", (event.target.value || undefined) as ModelSettings["effort"])}>
       <option value="">Use the task default</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option>
     </select></label>}
+  </div>;
+}
+
+function ModelIdField({ entry, provider, value, onChange, requestUnlock }: {
+  entry: ModelEntry; provider: Provider; value: string; onChange: (model: string) => void; requestUnlock: (cause: unknown) => void;
+}) {
+  const labelId = useId();
+  const [checking, setChecking] = useState(false);
+  const [result, setResult] = useState<{ value: string; resolvedId?: string; error?: string }>();
+  const currentResult = result?.value === value ? result : undefined;
+  const connected = entry.available.includes(provider);
+
+  async function verify() {
+    const entered = value;
+    setChecking(true);
+    setResult(undefined);
+    try {
+      const data = await adminFetch<{ model: string; resolvedId: string }>({ action: "verify-model", task: entry.id, provider, model: entered });
+      setResult({ value: entered, resolvedId: data.resolvedId });
+    } catch (cause) {
+      if ((cause as { status?: number }).status === 423) requestUnlock(cause);
+      else setResult({ value: entered, error: cause instanceof Error ? cause.message : "The model could not be verified. Try again." });
+    } finally { setChecking(false); }
+  }
+
+  return <div className="ma-admin-model-id">
+    <label htmlFor={labelId}>{providerNames[provider]} model ID</label>
+    <div>
+      <input id={labelId} spellCheck={false} autoCapitalize="none" autoComplete="off" maxLength={207} placeholder={entry.defaults[provider]}
+        value={value} onChange={(event) => { setResult(undefined); onChange(event.target.value); }} aria-describedby={labelId + "-connection"} />
+      <button type="button" className="secondary" disabled={!value || checking || !connected} onClick={() => void verify()}>
+        {checking ? "Verifying…" : "Verify model"}
+      </button>
+    </div>
+    <small id={labelId + "-connection"}>{connected ? "Built-in model " + entry.defaults[provider] : "Connect this provider in Connections to verify a model."}</small>
+    {currentResult?.resolvedId && <p className="ma-admin-model-result" role="status"><Check size={15} /> Confirmed on this connection as <code>{currentResult.resolvedId}</code></p>}
+    {currentResult?.error && <p className="ma-admin-error" role="alert">{currentResult.error}</p>}
   </div>;
 }
 

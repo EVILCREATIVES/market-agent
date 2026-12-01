@@ -60,6 +60,26 @@ export const behaviorDefaults = {
 
 const credentialKeys = { openai: "OPENAI_API_KEY", google: "GOOGLE_GENERATIVE_AI_API_KEY", anthropic: "ANTHROPIC_API_KEY" };
 
+export const modelIdLimit = 200;
+
+export function normalizeModelId(provider, value) {
+  if (typeof value !== "string") return "";
+  const model = provider === "google" ? value.trim().replace(/^models\//, "") : value.trim();
+  return model.length <= modelIdLimit && /^[\w.:-]+$/.test(model) && ![".", ".."].includes(model) ? model : "";
+}
+
+export function isBrandModelTask(task) {
+  return modelTasks[task]?.group === "Brand Builder" || task === "brand.research";
+}
+
+export function modelAccessKey(env, task, provider) {
+  if (!Object.hasOwn(modelTasks, task) || !Object.hasOwn(modelTasks[task].models, provider)) return "";
+  if (task === "assistant.setup") return env.STARTER_OPENAI_API_KEY || "";
+  if (modelTasks[task].group === "Media" && (env.MARKET_AGENT_MEDIA_BILLING_OWNER !== "user" || env.MARKET_AGENT_TEXT_ONLY === "true")) return "";
+  if (task === "agent.run" && !env.OPENAI_API_KEY && !env.GOOGLE_GENERATIVE_AI_API_KEY) return "";
+  return env[credentialKeys[provider]] || "";
+}
+
 export function modelFor(env, task, provider) {
   const list = modelTasks[task]?.models[provider];
   if (!list) throw new Error(`Unknown model slot: ${task}/${provider}`);

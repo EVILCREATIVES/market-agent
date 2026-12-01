@@ -1,5 +1,5 @@
 import { getPool } from "./db.mjs";
-import { behaviorDefaults, connectedProviders, modelFor, modelTasks } from "./ai-model-catalog.mjs";
+import { behaviorDefaults, isBrandModelTask, modelAccessKey, modelFor, modelTasks, normalizeModelId } from "./ai-model-catalog.mjs";
 import { canAssembleSystemPrompt, promptCatalog, promptVariables } from "./ai-prompts.mjs";
 
 export const settingsError = (statusCode, message) => Object.assign(new Error(message), { statusCode });
@@ -24,16 +24,10 @@ export function describeAiSettings(env, accountEnv = {}, brandEnv = accountEnv) 
     prompts: Object.entries(promptCatalog).map(([id, { group, label, template }]) => ({ id, group, label, template, variables: promptVariables(template), assembled: canAssembleSystemPrompt(id) })),
     accessMode: accountEnv.MARKET_AGENT_ACCESS_MODE || "expired",
     models: Object.entries(modelTasks).map(([id, { group, label, models, media, parallel }]) => {
-      const isBrandBuilder = group === "Brand Builder" || id === "brand.research";
+      const isBrandBuilder = isBrandModelTask(id);
       const access = isBrandBuilder ? brandEnv : accountEnv;
       const providerOrder = Object.keys(models);
-      const needsPrivateMedia = group === "Media";
-      const mediaEnabled = access.MARKET_AGENT_MEDIA_BILLING_OWNER === "user" && access.MARKET_AGENT_TEXT_ONLY !== "true";
-      const hasCore = Boolean(access.OPENAI_API_KEY || access.GOOGLE_GENERATIVE_AI_API_KEY);
-      // The setup guide uses the platform setup key. The standard run requires a core connection.
-      const available = id === "assistant.setup" ? access.STARTER_OPENAI_API_KEY ? ["openai"] : []
-        : (needsPrivateMedia && !mediaEnabled) || (id === "agent.run" && !hasCore) ? []
-          : connectedProviders(access, id, providerOrder);
+      const available = providerOrder.filter((provider) => modelAccessKey(access, id, provider));
       return {
         id, group, label, media, parallel, available, providerOrder,
         reasoning: isBrandBuilder && id !== "brand.research",
@@ -64,7 +58,8 @@ export function normalizeAiSettings(input) {
     const task = modelTasks[id];
     const entry = {};
     for (const [key, value] of Object.entries(config)) {
-      if (Object.hasOwn(task.models, key) && typeof value === "string" && /^[\w.:-]{1,100}$/.test(value)) entry[key] = value;
+      const model = Object.hasOwn(task.models, key) && normalizeModelId(key, value);
+      if (model) entry[key] = model;
       else if (key === "preferred" && !task.parallel && Object.hasOwn(task.models, value)) entry[key] = value;
       else if (key === "maxTokens" && !task.media && Number.isInteger(value) && value >= 256 && value <= 24_000) entry[key] = value;
       else if (key === "effort" && id.startsWith("brand.") && id !== "brand.research" && ["low", "medium", "high"].includes(value)) entry[key] = value;
