@@ -3499,7 +3499,8 @@ function requireProviderKeys(mode, env) {
 
 function providerRequestError(status) {
   const error = new Error(status === 402
-    ? "The connected API account has run out of credit. Add credit with the provider, or change the connection in Integrations."
+    // Only the prepaid Gemini API answers 402.
+    ? "Your Gemini key is on the prepaid Gemini API and its credit is used up. In Integrations → Gemini, choose “Google Cloud · project billing”, add the project ID and paste the key again, or buy credit at aistudio.google.com/billing."
     : "The connected service could not complete this request.");
   error.statusCode = status >= 400 && status < 500 ? 400 : 502;
   return error;

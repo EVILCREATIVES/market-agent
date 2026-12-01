@@ -756,7 +756,8 @@ function providerError(status, data) {
 
 function safeProviderError(error) {
   const value = String(error?.message || "Media creation failed.");
-  if (/prepay|credits? (?:are|is) depleted|insufficient.quota|exceeded your current quota|billing (?:account|is)/i.test(value)) return "The connected API account has run out of credit. Add credit with the provider, or change the connection in Integrations.";
+  if (/prepay|credits? (?:are|is) depleted/i.test(value)) return "Your Gemini key is on the prepaid Gemini API and its credit is used up. In Integrations → Gemini, choose “Google Cloud · project billing”, add the project ID and paste the key again, or buy credit at aistudio.google.com/billing.";
+  if (/insufficient.quota|billing hard limit/i.test(value)) return "Your OpenAI account has no credit left. Add credit in the OpenAI billing settings, or change the connection in Integrations.";
   if (/api key|credential|authentication|permission/i.test(value)) return "Media creation is not fully configured for this project.";
   if (/model.*(?:not found|not supported|not authorized|does not exist|not available)|unsupported.*output format/i.test(value)) return "The connected API does not currently support this artwork format.";
   return value.slice(0, 500);
