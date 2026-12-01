@@ -270,7 +270,7 @@ async function executeApprovedJob(row, env) {
   }
 }
 
-async function createImage(job, env) {
+export async function createImage(job, env) {
   if (job.usage?.brandArtwork?.format === "svg") {
     if (env.OPENAI_API_KEY) {
       try {
@@ -292,7 +292,7 @@ async function createImage(job, env) {
     input: [{ type: "text", text: job.prompt }, ...(sourceImage ? [{ type: "image", data: sourceImage.bytes.toString("base64"), mime_type: sourceImage.mimeType }] : [])],
     response_format: {
       type: "image",
-      mime_type: "image/png",
+      mime_type: "image/jpeg",
       aspect_ratio: job.aspect_ratio,
       image_size: job.resolution,
     },

@@ -17,6 +17,7 @@ const paletteRoles: Record<PaletteRole, { label: string; key: keyof ProductWorks
 };
 const logoUse = { primary: "Primary mark", email: "Email", light: "Light backgrounds", dark: "Dark backgrounds", icon: "Icon", other: "Additional mark" };
 const paletteStatus = { confirmed: "Confirmed", saved: "Source material", proposed: "Proposed" };
+const artworkExtensions: Record<string, string> = { "image/jpeg": "jpg", "image/webp": "webp", "image/png": "png", "image/svg+xml": "svg" };
 
 export function useSpecimenFonts(system: BrandSystem, brand: ProductWorkspace["brand"]) {
   const [families, setFamilies] = useState<Record<string, string>>({});
@@ -240,7 +241,7 @@ export default function BrandVisualGuide({ system, workspace, onBrand, artwork, 
               <p>{application.rule}</p>{reference && <a href={`#byb-reference-${reference.id}`}>{reference.source === "generated" ? "Generated artwork" : "View the image reference"}</a>}
               {generated.some((item) => item.index === index) && <div className="byb-study-tools">{generated.filter((item) => item.index === index).map(({ format, job }) => {
                 const label = format === "svg" ? "SVG" : "image";
-                if (job.status === "complete" && job.assetUrl) return <a key={format} className="byb-outline" href={job.assetUrl} download={`${application.format}.${format}`}><Download size={13} /> Download {label}</a>;
+                if (job.status === "complete" && job.assetUrl) return <a key={format} className="byb-outline" href={job.assetUrl} download={`${application.format}.${artworkExtensions[job.mimeType] || format}`}><Download size={13} /> Download {label}</a>;
                 if (["approved", "running"].includes(job.status)) return <small key={format} role="status">Generating {label}…</small>;
                 return job.status === "failed" && !reference ? <button type="button" key={format} className="byb-outline" disabled={generating} onClick={() => void onGenerate(index, format)}>
                   <RotateCcw size={13} /> Retry {label}

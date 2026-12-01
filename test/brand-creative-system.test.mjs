@@ -6,7 +6,7 @@ import { completeSemanticNetwork, nodeSemantics, normalizeSemanticDepth, semanti
 import { brandStudyFormat, selectStudyReferences } from "../src/operational/brand-study-artwork.mjs";
 import { publicationLogos } from "../src/operational/brand-publication-logo.mjs";
 import { missingArtworkSlots } from "../server/brand-builder.mjs";
-import { generateBrandArtwork } from "../server/media.mjs";
+import { createImage, generateBrandArtwork } from "../server/media.mjs";
 
 const workspace = {
   brand: {
@@ -111,6 +111,22 @@ test("an existing artwork job is reused without another charge or generation", a
   }, { signature: "same-study", format: "svg", prompt: "draw the heading ornament", automatic: true });
   assert.equal(job.id, "ready-1");
   assert.equal(fetch.mock.callCount(), 1);
+});
+
+test("Gemini raster artwork requests JPEG and the OpenAI route still requests PNG", async (t) => {
+  const requests = [];
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    requests.push({ url: String(url), payload: JSON.parse(options.body) });
+    return Response.json({ data: [{ b64_json: "AA==" }] });
+  });
+  const job = { prompt: "A quiet study of a ceramic mug", aspect_ratio: "3:2", resolution: "1K" };
+  await createImage(job, { GOOGLE_GENERATIVE_AI_API_KEY: "mock-gemini", OPENAI_API_KEY: "mock-openai" });
+  await createImage(job, { OPENAI_API_KEY: "mock-openai" });
+  assert.equal(requests[0].url, "https://generativelanguage.googleapis.com/v1beta/interactions");
+  assert.equal(requests[0].payload.model, "gemini-3.1-flash-image");
+  assert.deepEqual(requests[0].payload.response_format, { type: "image", mime_type: "image/jpeg", aspect_ratio: "3:2", image_size: "1K" });
+  assert.equal(requests[1].url, "https://api.openai.com/v1/images/generations");
+  assert.equal(requests[1].payload.output_format, "png");
 });
 
 test("the six faces require a single connected network of words and signs", () => {
