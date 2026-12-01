@@ -290,9 +290,9 @@ export async function createImage(job, env) {
   return googleInteraction({
     model: modelFor(env, task, "google"),
     input: [{ type: "text", text: job.prompt }, ...(sourceImage ? [{ type: "image", data: sourceImage.bytes.toString("base64"), mime_type: sourceImage.mimeType }] : [])],
+    // Leave the output encoding unset so the provider can return its native format.
     response_format: {
       type: "image",
-      mime_type: "image/jpeg",
       aspect_ratio: job.aspect_ratio,
       image_size: job.resolution,
     },

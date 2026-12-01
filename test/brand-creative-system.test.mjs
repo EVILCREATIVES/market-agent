@@ -113,18 +113,23 @@ test("an existing artwork job is reused without another charge or generation", a
   assert.equal(fetch.mock.callCount(), 1);
 });
 
-test("Gemini raster artwork requests JPEG and the OpenAI route still requests PNG", async (t) => {
+test("Nano Banana 2.1 can return native PNG and OpenAI requests PNG", async (t) => {
   const requests = [];
+  const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jHioAAAAASUVORK5CYII=";
   t.mock.method(globalThis, "fetch", async (url, options) => {
     requests.push({ url: String(url), payload: JSON.parse(options.body) });
-    return Response.json({ data: [{ b64_json: "AA==" }] });
+    if (String(url).endsWith("/interactions")) {
+      return Response.json({ steps: [{ type: "model_output", content: [{ type: "image", mime_type: "image/png", data: png }] }] });
+    }
+    return Response.json({ data: [{ b64_json: png }] });
   });
   const job = { prompt: "A quiet study of a ceramic mug", aspect_ratio: "3:2", resolution: "1K" };
-  await createImage(job, { GOOGLE_GENERATIVE_AI_API_KEY: "mock-gemini", OPENAI_API_KEY: "mock-openai" });
+  const gemini = await createImage(job, { GOOGLE_GENERATIVE_AI_API_KEY: "mock-gemini", OPENAI_API_KEY: "mock-openai" });
   await createImage(job, { OPENAI_API_KEY: "mock-openai" });
   assert.equal(requests[0].url, "https://generativelanguage.googleapis.com/v1beta/interactions");
-  assert.equal(requests[0].payload.model, "gemini-3.1-flash-image");
-  assert.deepEqual(requests[0].payload.response_format, { type: "image", mime_type: "image/jpeg", aspect_ratio: "3:2", image_size: "1K" });
+  assert.equal(requests[0].payload.model, "gemini-nano-banana-2.1");
+  assert.deepEqual(requests[0].payload.response_format, { type: "image", aspect_ratio: "3:2", image_size: "1K" });
+  assert.deepEqual(gemini.steps[0].content[0], { type: "image", mime_type: "image/png", data: png });
   assert.equal(requests[1].url, "https://api.openai.com/v1/images/generations");
   assert.equal(requests[1].payload.output_format, "png");
 });
