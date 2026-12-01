@@ -83,3 +83,11 @@ export function imageStepsFromContent(data) {
   const byModality = (usage.candidatesTokensDetails || []).map(({ modality, tokenCount }) => ({ modality, tokens: Number(tokenCount || 0) }));
   return { steps: [{ type: "model_output", content }], usage: { total_input_tokens: Number(usage.promptTokenCount || 0), output_tokens_by_modality: byModality } };
 }
+
+// Shown when the prepaid Gemini API answers 402. GOOGLE_CLOUD_CHECK holds Google's reason when the
+// automatic move to Google Cloud billing was refused for this key.
+export function googleCreditMessage(env = {}) {
+  return env.GOOGLE_CLOUD_CHECK
+    ? `Google has no prepaid Gemini API credit left for this key, and it could not be moved to your Google Cloud billing automatically. ${env.GOOGLE_CLOUD_CHECK}`
+    : "Google has no prepaid Gemini API credit left for this key. In Integrations → Gemini, set billing to Automatic or Google Cloud and paste the key again, or add credit at aistudio.google.com/billing.";
+}

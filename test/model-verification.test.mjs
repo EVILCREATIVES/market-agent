@@ -132,3 +132,25 @@ test("a Gemini connection on Google Cloud sends every request to the Cloud servi
   await assert.rejects(verifyGoogleCloudKey("key", "", "gemini-3.8-flash", async () => Response.json({ error: { message: "API not enabled" } }, { status: 403 })),
     /Agent Platform API.*API not enabled/);
 });
+
+test("a Gemini key with no billing route chosen moves to Google Cloud only when Google accepts it there", async () => {
+  const { resolveGoogleService } = await import("../server/user-api-credentials.mjs");
+  const { googleCreditMessage } = await import("../server/google-api.mjs");
+  const env = {};
+  const refused = async () => new Response(JSON.stringify({ error: { message: "Agent Platform API has not been used in project 1 before or it is disabled." } }), { status: 403 });
+  let calls = 0;
+  const counted = async (...args) => { calls += 1; return refused(...args); };
+
+  assert.deepEqual(await resolveGoogleService("u1", { service: "gemini" }, "k".repeat(30), env, { request: counted }), { service: "gemini", reason: "" });
+  assert.deepEqual(await resolveGoogleService("u1", { service: "cloud" }, "k".repeat(30), env, { request: counted }), { service: "cloud", reason: "" });
+  assert.equal(calls, 0);
+
+  const first = await resolveGoogleService("u1", { service: "" }, "k".repeat(30), env, { request: counted, now: 1_000 });
+  assert.equal(first.service, "gemini");
+  assert.match(first.reason, /has not been used in project/);
+  assert.match(googleCreditMessage({ GOOGLE_CLOUD_CHECK: first.reason }), /could not be moved to your Google Cloud billing automatically.*has not been used/);
+  await resolveGoogleService("u1", { service: "" }, "k".repeat(30), env, { request: counted, now: 2_000 });
+  assert.equal(calls, 1);
+  await resolveGoogleService("u1", { service: "" }, "k".repeat(30), env, { request: counted, now: 10 * 60_000 });
+  assert.equal(calls, 2);
+});

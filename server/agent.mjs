@@ -2,7 +2,7 @@ import { assembleSystemPrompt, instruction, securedInstructions } from "./ai-pro
 import { behaviorEnabled, modelFor, preferredOrder, providerFor, tokenLimit } from "./ai-model-catalog.mjs";
 import { createAnthropic } from "@ai-sdk/anthropic";
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
-import { googleHeaders, googleInteractionsUrl, googleModelUrl, googleSdkBaseUrl, usesGoogleCloud } from "./google-api.mjs";
+import { googleCreditMessage, googleHeaders, googleInteractionsUrl, googleModelUrl, googleSdkBaseUrl, usesGoogleCloud } from "./google-api.mjs";
 import { generateText } from "ai";
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
@@ -189,7 +189,7 @@ export async function researchPublicLinkedInProfiles(payload, env = process.env)
             text: { format: { type: "json_schema", name: "linkedin_profile_research", strict: true, schema } },
           }),
         });
-        if (!response.ok) throw providerRequestError(response.status);
+        if (!response.ok) throw providerRequestError(response.status, env);
         const body = await response.json();
         result = JSON.parse(responseText(body));
         sources = collectOpenAISources(body);
@@ -540,7 +540,7 @@ async function requestSectorWebResearch({ provider, model, task }, prompt, env, 
       }),
     });
     const data = await response.json().catch(() => ({}));
-    if (!response.ok) throw Object.assign(providerRequestError(response.status), { upstreamStatus: response.status });
+    if (!response.ok) throw Object.assign(providerRequestError(response.status, env), { upstreamStatus: response.status });
     return (data.candidates || []).flatMap((candidate) => candidate.groundingMetadata?.groundingChunks || [])
       .filter((chunk) => chunk.web?.uri).map((chunk) => ({ url: chunk.web.uri, title: chunk.web.title || chunk.web.uri }));
   }
@@ -558,7 +558,7 @@ async function requestSectorWebResearch({ provider, model, task }, prompt, env, 
       }),
     });
     const data = await response.json().catch(() => ({}));
-    if (!response.ok) throw Object.assign(providerRequestError(response.status), { upstreamStatus: response.status });
+    if (!response.ok) throw Object.assign(providerRequestError(response.status, env), { upstreamStatus: response.status });
     return (data.steps || []).filter((step) => step.type === "model_output")
       .flatMap((step) => step.content || [])
       .flatMap((block) => block.annotations || [])
@@ -3296,7 +3296,7 @@ async function generateProductBrainStructured({ env, task, system, prompt, image
             text: { format: { type: "json_schema", name: "brand_profile", strict: true, schema: productBrainSchema() } },
           }),
         });
-        if (!response.ok) throw providerRequestError(response.status);
+        if (!response.ok) throw providerRequestError(response.status, env);
         return JSON.parse(responseText(await response.json()));
       } catch (error) {
         lastError = error;
@@ -3338,7 +3338,7 @@ async function generateGoogleGroundedResearch({ env, task, system, prompt, signa
     }),
   });
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw providerRequestError(response.status);
+  if (!response.ok) throw providerRequestError(response.status, env);
   const text = (data.candidates || []).flatMap((candidate) => candidate.content?.parts || []).map((part) => part.text || "").join("\n").trim();
   if (!text) throw new Error("Live web research returned no findings.");
   const sources = (data.candidates || []).flatMap((candidate) => candidate.groundingMetadata?.groundingChunks || [])
@@ -3442,7 +3442,7 @@ export async function requestStructuredObject({ env, provider, model, name, syst
       }),
     });
     const data = await response.json().catch(() => ({}));
-    if (!response.ok) throw providerRequestError(response.status);
+    if (!response.ok) throw providerRequestError(response.status, env);
     return { value: JSON.parse(responseText(data)), usage: modelUsageFromOpenAI(data), provider, model };
   }
 
@@ -3462,7 +3462,7 @@ export async function requestStructuredObject({ env, provider, model, name, syst
     }),
   });
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw providerRequestError(response.status);
+  if (!response.ok) throw providerRequestError(response.status, env);
   const text = (data.candidates || []).flatMap((candidate) => candidate.content?.parts || []).map((part) => part.text || "").join("\n").trim();
   if (!text) throw new Error("No structured response was returned.");
   return { value: JSON.parse(text.replace(/^```json\s*|\s*```$/g, "")), usage: modelUsageFromGoogle(data), provider, model };
@@ -3497,10 +3497,10 @@ function requireProviderKeys(mode, env) {
   throw error;
 }
 
-function providerRequestError(status) {
+function providerRequestError(status, env) {
   const error = new Error(status === 402
     // Only the prepaid Gemini API answers 402.
-    ? "Your Gemini key is on the prepaid Gemini API and its credit is used up. In Integrations → Gemini, choose “Google Cloud · project billing”, add the project ID and paste the key again, or buy credit at aistudio.google.com/billing."
+    ? googleCreditMessage(env)
     : "The connected service could not complete this request.");
   error.statusCode = status >= 400 && status < 500 ? 400 : 502;
   return error;

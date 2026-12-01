@@ -7,7 +7,7 @@ import { getPool, loadApprovedBrandForProject } from "./db.mjs";
 import { approvedBrandInstructions } from "./brand-canon.mjs";
 import { getMediaBudgetSummary, getUserMediaBudgetCents, updateUserMediaBudget } from "./media-budget.mjs";
 import { assertSafeSvgMarkup } from "./svg-safety.mjs";
-import { googleHeaders, googleInteractionsUrl, googleModelUrl, imageStepsFromContent, normalizeGoogleProject, usesGoogleCloud } from "./google-api.mjs";
+import { googleCreditMessage, googleHeaders, googleInteractionsUrl, googleModelUrl, imageStepsFromContent, normalizeGoogleProject, usesGoogleCloud } from "./google-api.mjs";
 
 // Maximum estimates in cents. Google publishes per-image prices by resolution. OpenAI bills image tokens
 // and publishes no per-image table for these models, so its ceilings are deliberately generous; the
@@ -266,7 +266,7 @@ async function executeApprovedJob(row, env) {
     }
     return await finalizeMedia(job, response, env);
   } catch (error) {
-    const message = safeProviderError(error);
+    const message = safeProviderError(error, env);
     const result = await getPool(env).query(
       `UPDATE market_agent_media_jobs
        SET status = 'failed', error = $3, updated_at = NOW()
@@ -529,7 +529,7 @@ async function syncVideoJob(row, env) {
     );
     return serializeJob(failed.rows[0], env);
   } catch (error) {
-    return { ...serializeJob(row, env), error: safeProviderError(error) };
+    return { ...serializeJob(row, env), error: safeProviderError(error, env) };
   }
 }
 
@@ -754,9 +754,9 @@ function providerError(status, data) {
   return error;
 }
 
-function safeProviderError(error) {
+function safeProviderError(error, env = {}) {
   const value = String(error?.message || "Media creation failed.");
-  if (/prepay|credits? (?:are|is) depleted/i.test(value)) return "Your Gemini key is on the prepaid Gemini API and its credit is used up. In Integrations → Gemini, choose “Google Cloud · project billing”, add the project ID and paste the key again, or buy credit at aistudio.google.com/billing.";
+  if (/prepay|credits? (?:are|is) depleted/i.test(value)) return googleCreditMessage(env);
   if (/insufficient.quota|billing hard limit/i.test(value)) return "Your OpenAI account has no credit left. Add credit in the OpenAI billing settings, or change the connection in Integrations.";
   if (/api key|credential|authentication|permission/i.test(value)) return "Media creation is not fully configured for this project.";
   if (/model.*(?:not found|not supported|not authorized|does not exist|not available)|unsupported.*output format/i.test(value)) return "The connected API does not currently support this artwork format.";

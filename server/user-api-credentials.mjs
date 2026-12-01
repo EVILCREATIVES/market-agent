@@ -32,7 +32,7 @@ export async function getUserApiCredentialStatus(userId, env = process.env) {
       connectedAt: row?.connected_at || null,
       updatedAt: row?.updated_at || null,
       // Only Gemini has two services: its own prepaid API, or Google Cloud billing.
-      ...(provider === "google" ? { service: row?.service === "cloud" ? "cloud" : "gemini", projectId: row?.project_id || "" } : {}),
+      ...(provider === "google" ? { service: GOOGLE_SERVICES.includes(row?.service) ? row.service : "auto", projectId: row?.project_id || "" } : {}),
     }];
   }));
   const connectedCount = API_PROVIDERS.filter((provider) => credentials[provider].connected).length;
@@ -49,6 +49,7 @@ export async function getUserApiCredentialStatus(userId, env = process.env) {
 export async function saveUserApiCredential(userId, provider, apiKey, env = process.env, { service, projectId, verify = true, request = fetch } = {}) {
   const normalizedProvider = normalizeProvider(provider);
   const normalizedKey = validateApiKey(apiKey);
+  if (service === "auto") service = "";
   const cloud = normalizedProvider === "google" && service === "cloud";
   if (normalizedProvider === "google" && service && !GOOGLE_SERVICES.includes(service)) throw credentialError("Choose where this Gemini key is billed.", 400);
   const project = cloud ? normalizeGoogleProject(projectId) : "";
@@ -69,7 +70,7 @@ export async function saveUserApiCredential(userId, provider, apiKey, env = proc
        updated_at = NOW(),
        service = EXCLUDED.service,
        project_id = EXCLUDED.project_id`,
-    [userId, normalizedProvider, encryptApiKey(normalizedKey, env), normalizedKey.slice(-4), cloud ? "cloud" : "", project],
+    [userId, normalizedProvider, encryptApiKey(normalizedKey, env), normalizedKey.slice(-4), normalizedProvider === "google" ? service || "" : "", project],
   );
   return getUserApiCredentialStatus(userId, env);
 }
@@ -104,6 +105,7 @@ export async function loadUserApiEnv(userId, env = process.env, { brandBuilder =
     }
   }
 
+  const google = await resolveGoogleService(userId, ownGoogle, keys.google, env);
   const subscription = await getManagedSubscriptionStatus(userId, env);
   const hasPrivateCore = Boolean(keys.openai || keys.google || (brandBuilder && keys.anthropic));
   const accessMode = hasPrivateCore ? "byok" : subscription.active ? "managed" : subscription.trial.active ? "trial" : "expired";
@@ -124,12 +126,40 @@ export async function loadUserApiEnv(userId, env = process.env, { brandBuilder =
     [ENVIRONMENT_KEYS.google]: hasPrivateCore ? keys.google : usePlatformWorkKeys ? platformKeys.google : "",
     [ENVIRONMENT_KEYS.anthropic]: hasPrivateCore ? keys.anthropic : usePlatformWorkKeys ? platformKeys.anthropic : "",
     // The Google service follows whichever key is in use: the account's own, or the deployment's.
-    GOOGLE_API_SERVICE: hasPrivateCore ? (ownGoogle?.service === "cloud" ? "cloud" : "gemini") : env.GOOGLE_API_SERVICE === "cloud" ? "cloud" : "gemini",
+    GOOGLE_API_SERVICE: hasPrivateCore ? google.service : env.GOOGLE_API_SERVICE === "cloud" ? "cloud" : "gemini",
+    GOOGLE_CLOUD_CHECK: hasPrivateCore ? google.reason : "",
     GOOGLE_CLOUD_PROJECT: hasPrivateCore ? ownGoogle?.project_id || "" : String(env.GOOGLE_CLOUD_PROJECT || ""),
     MARKET_AGENT_ACCESS_MODE: accessMode,
     MARKET_AGENT_TEXT_ONLY: accessMode === "managed" || accessMode === "trial" ? "true" : "false",
     MARKET_AGENT_MEDIA_BILLING_OWNER: hasPrivateCore ? "user" : "disabled",
   };
+}
+
+// A Gemini connection with no service chosen is routed automatically: Google Cloud billing when Google
+// accepts the key there, otherwise the prepaid Gemini API. A Cloud result is saved; a refusal is
+// remembered for a few minutes with Google's reason, so the switch happens once the project allows it.
+const cloudChecks = new Map();
+const CLOUD_RECHECK_MS = 5 * 60_000;
+
+export async function resolveGoogleService(userId, row, apiKey, env, { request = fetch, now = Date.now() } = {}) {
+  if (!row || !apiKey) return { service: "gemini", reason: "" };
+  if (GOOGLE_SERVICES.includes(row.service)) return { service: row.service, reason: "" };
+  const cacheKey = `${userId}:${apiKey.slice(-8)}`;
+  const cached = cloudChecks.get(cacheKey);
+  if (cached && now - cached.at < CLOUD_RECHECK_MS) return { service: "gemini", reason: cached.reason };
+  try {
+    await verifyGoogleCloudKey(apiKey, "", modelFor(env, "assistant.reply", "google"), request);
+  } catch (error) {
+    const reason = String(error?.message || "");
+    cloudChecks.set(cacheKey, { at: now, reason });
+    return { service: "gemini", reason };
+  }
+  cloudChecks.delete(cacheKey);
+  await getPool(env).query(
+    "UPDATE market_agent_user_api_credentials SET service = 'cloud', updated_at = NOW() WHERE user_id = $1 AND provider = 'google' AND service = ''",
+    [userId],
+  );
+  return { service: "cloud", reason: "" };
 }
 
 async function ensureCredentialsTable(env) {
