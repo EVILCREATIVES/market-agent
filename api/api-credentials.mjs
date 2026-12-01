@@ -13,7 +13,7 @@ export default async function handler(req, res) {
     const { userId } = await requireUser(req);
     if (req.method === "GET") return res.status(200).json(await getUserApiCredentialStatus(userId));
     if (req.method === "POST") {
-      return res.status(200).json(await saveUserApiCredential(userId, req.body?.provider, req.body?.apiKey));
+      return res.status(200).json(await saveUserApiCredential(userId, req.body?.provider, req.body?.apiKey, process.env, { service: req.body?.service, projectId: req.body?.projectId }));
     }
     return res.status(200).json(await deleteUserApiCredential(userId, req.query?.provider || req.body?.provider));
   } catch (error) {

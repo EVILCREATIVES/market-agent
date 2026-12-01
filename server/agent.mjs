@@ -2,6 +2,7 @@ import { assembleSystemPrompt, instruction, securedInstructions } from "./ai-pro
 import { behaviorEnabled, modelFor, preferredOrder, providerFor, tokenLimit } from "./ai-model-catalog.mjs";
 import { createAnthropic } from "@ai-sdk/anthropic";
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
+import { googleHeaders, googleInteractionsUrl, googleModelUrl, googleSdkBaseUrl, usesGoogleCloud } from "./google-api.mjs";
 import { generateText } from "ai";
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
@@ -526,15 +527,28 @@ function sectorResearchProviders(env, task) {
 
 async function requestSectorWebResearch({ provider, model, task }, prompt, env, trackSignal) {
   const signal = AbortSignal.any([trackSignal, AbortSignal.timeout(35_000)]);
-  if (provider === "google") {
-    const response = await fetch("https://generativelanguage.googleapis.com/v1beta/interactions", {
+  if (provider === "google" && usesGoogleCloud(env)) {
+    // Google Cloud runs the same search through grounded generateContent, which needs no project ID.
+    const response = await fetch(googleModelUrl(env, model), {
       method: "POST",
       signal,
-      headers: {
-        "x-goog-api-key": env.GOOGLE_GENERATIVE_AI_API_KEY,
-        "Content-Type": "application/json",
-        "Api-Revision": "2026-05-20",
-      },
+      headers: googleHeaders(env),
+      body: JSON.stringify({
+        contents: [{ role: "user", parts: [{ text: securedInstructions(prompt) }] }],
+        tools: [{ google_search: {} }],
+        generationConfig: { maxOutputTokens: tokenLimit(env, task, 2_500) },
+      }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw Object.assign(providerRequestError(response.status), { upstreamStatus: response.status });
+    return (data.candidates || []).flatMap((candidate) => candidate.groundingMetadata?.groundingChunks || [])
+      .filter((chunk) => chunk.web?.uri).map((chunk) => ({ url: chunk.web.uri, title: chunk.web.title || chunk.web.uri }));
+  }
+  if (provider === "google") {
+    const response = await fetch(googleInteractionsUrl(env), {
+      method: "POST",
+      signal,
+      headers: googleHeaders(env, { "Api-Revision": "2026-05-20" }),
       body: JSON.stringify({
         model,
         input: securedInstructions(prompt),
@@ -3301,7 +3315,7 @@ async function generateProductBrainStructured({ env, task, system, prompt, image
 
 async function generateGoogleText({ env, model, system, prompt, maxOutputTokens }) {
   try {
-    const google = createGoogleGenerativeAI({ apiKey: env.GOOGLE_GENERATIVE_AI_API_KEY });
+    const google = createGoogleGenerativeAI({ apiKey: env.GOOGLE_GENERATIVE_AI_API_KEY, baseURL: googleSdkBaseUrl(env) });
     return await generateText({ model: google(model), system: securedInstructions(system), prompt, maxOutputTokens });
   } catch {
     const error = new Error("The analysis service could not complete this request. Please try again.");
@@ -3312,10 +3326,10 @@ async function generateGoogleText({ env, model, system, prompt, maxOutputTokens 
 
 async function generateGoogleGroundedResearch({ env, task, system, prompt, signal }) {
   const model = modelFor(env, task, "google");
-  const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+  const response = await fetch(googleModelUrl(env, model), {
     method: "POST",
     signal,
-    headers: { "x-goog-api-key": env.GOOGLE_GENERATIVE_AI_API_KEY, "Content-Type": "application/json" },
+    headers: googleHeaders(env),
     body: JSON.stringify({
       systemInstruction: { parts: [{ text: securedInstructions(system) }] },
       contents: [{ role: "user", parts: [{ text: prompt }] }],
@@ -3433,10 +3447,10 @@ export async function requestStructuredObject({ env, provider, model, name, syst
   }
 
   const imageParts = images.map(dataUrlToGooglePart).filter(Boolean);
-  const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+  const response = await fetch(googleModelUrl(env, model), {
     method: "POST",
     signal,
-    headers: { "x-goog-api-key": env.GOOGLE_GENERATIVE_AI_API_KEY, "Content-Type": "application/json" },
+    headers: googleHeaders(env),
     body: JSON.stringify({
       systemInstruction: { parts: [{ text: securedInstructions(system) }] },
       contents: [{ role: "user", parts: [{ text: prompt }, ...imageParts] }],
@@ -3484,7 +3498,9 @@ function requireProviderKeys(mode, env) {
 }
 
 function providerRequestError(status) {
-  const error = new Error("The connected service could not complete this request.");
+  const error = new Error(status === 402
+    ? "The connected API account has run out of credit. Add credit with the provider, or change the connection in Integrations."
+    : "The connected service could not complete this request.");
   error.statusCode = status >= 400 && status < 500 ? 400 : 502;
   return error;
 }

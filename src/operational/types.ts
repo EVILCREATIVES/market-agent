@@ -425,6 +425,9 @@ export interface ApiCredentialConnection {
   hint: string;
   connectedAt: string | null;
   updatedAt: string | null;
+  /** Gemini only: the prepaid Gemini API, or Google Cloud billing. */
+  service?: "gemini" | "cloud";
+  projectId?: string;
 }
 
 export interface ApiCredentialStatus {

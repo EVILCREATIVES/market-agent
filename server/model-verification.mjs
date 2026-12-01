@@ -1,6 +1,7 @@
 import { credentialKeys, isBrandModelTask, modelAccessKey, modelTasks, normalizeModelId } from "./ai-model-catalog.mjs";
 import { settingsError } from "./ai-settings.mjs";
 import { loadUserApiEnv } from "./user-api-credentials.mjs";
+import { googleModelId, googleModelLookupUrl } from "./google-api.mjs";
 
 const providers = {
   openai: { name: "OpenAI", url: "https://api.openai.com/v1/models/", headers: (key) => ({ Authorization: "Bearer " + key }) },
@@ -26,11 +27,11 @@ function validateCapabilities(data, provider, task) {
   }
 }
 
-async function readModelMetadata(provider, model, key, request) {
+async function readModelMetadata(provider, model, key, request, access = {}) {
   const service = providers[provider];
   let response;
   try {
-    response = await request(service.url + encodeURIComponent(model), {
+    response = await request(provider === "google" ? googleModelLookupUrl(access, model) : service.url + encodeURIComponent(model), {
       method: "GET", headers: service.headers(key), redirect: "error", signal: AbortSignal.timeout(8000), cache: "no-store",
     });
   } catch {
@@ -42,7 +43,7 @@ async function readModelMetadata(provider, model, key, request) {
   if (!response.ok) throw settingsError(502, `${service.name} could not verify the model right now. Try again.`);
 
   const data = await response.json().catch(() => null);
-  const resolvedId = normalizeModelId(provider, provider === "google" ? data?.name : data?.id);
+  const resolvedId = normalizeModelId(provider, provider === "google" ? googleModelId(data?.name) : data?.id);
   if (!resolvedId) throw settingsError(502, `${service.name} did not return a model ID to verify.`);
   const retired = data.lifecycle === "retired" || [data.shutdown_date, data.retires_at].some((value) => typeof value === "string" && Date.parse(value) <= Date.now());
   if (retired) throw settingsError(422, `${service.name} has retired this model. Choose a current model ID.`);
@@ -68,7 +69,7 @@ export function createModelVerifier(userId, env, { loadAccess = loadUserApiEnv, 
     // A bulk amendment may select the same model on several tasks. Reuse the lookup
     // only inside this admin request, and only for the same connection.
     const lookupKey = JSON.stringify([provider, model, key]);
-    if (!lookups.has(lookupKey)) lookups.set(lookupKey, readModelMetadata(provider, model, key, request));
+    if (!lookups.has(lookupKey)) lookups.set(lookupKey, readModelMetadata(provider, model, key, request, access));
     const { data, resolvedId } = await lookups.get(lookupKey);
     validateCapabilities(data, provider, task);
     return { task, provider, model, resolvedId };
@@ -92,7 +93,7 @@ export async function verifyModelChanges(current, next, verify) {
 
 const listings = {
   openai: { url: "https://api.openai.com/v1/models", read: (data) => (data?.data || []).map(({ id }) => id) },
-  google: { url: "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000", read: (data) => (data?.models || []).map(({ name }) => name) },
+  google: { read: (data) => (data?.models || data?.publisherModels || []).map(({ name }) => googleModelId(name)) },
   anthropic: { url: "https://api.anthropic.com/v1/models?limit=1000", read: (data) => (data?.data || []).map(({ id }) => id) },
 };
 
@@ -105,7 +106,7 @@ export async function listProviderModels(userId, env, { loadAccess = loadUserApi
     const key = regular[credentialKeys[provider]] || brand[credentialKeys[provider]];
     if (!key) return [provider, []];
     try {
-      const response = await request(url, { headers: providers[provider].headers(key), redirect: "error", signal: AbortSignal.timeout(8000), cache: "no-store" });
+      const response = await request(provider === "google" ? googleModelLookupUrl(regular) : url, { headers: providers[provider].headers(key), redirect: "error", signal: AbortSignal.timeout(8000), cache: "no-store" });
       if (!response.ok) return [provider, []];
       const ids = read(await response.json()).map((id) => normalizeModelId(provider, id)).filter(Boolean);
       return [provider, [...new Set(ids)].sort().slice(0, 400)];

@@ -2,6 +2,8 @@ import { withAiSettings } from "./ai-settings.mjs";
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import { getPool } from "./db.mjs";
 import { getManagedSubscriptionStatus } from "./billing.mjs";
+import { modelFor } from "./ai-model-catalog.mjs";
+import { GOOGLE_SERVICES, normalizeGoogleProject, verifyGoogleCloudKey } from "./google-api.mjs";
 
 export const API_PROVIDERS = ["openai", "google", "anthropic"];
 
@@ -16,7 +18,7 @@ let credentialsTableReady = false;
 export async function getUserApiCredentialStatus(userId, env = process.env) {
   await ensureCredentialsTable(env);
   const result = await getPool(env).query(
-    `SELECT provider, key_hint, status, connected_at, updated_at
+    `SELECT provider, key_hint, status, connected_at, updated_at, service, project_id
        FROM market_agent_user_api_credentials
       WHERE user_id = $1`,
     [userId],
@@ -29,6 +31,8 @@ export async function getUserApiCredentialStatus(userId, env = process.env) {
       hint: row?.key_hint || "",
       connectedAt: row?.connected_at || null,
       updatedAt: row?.updated_at || null,
+      // Only Gemini has two services: its own prepaid API, or Google Cloud billing.
+      ...(provider === "google" ? { service: row?.service === "cloud" ? "cloud" : "gemini", projectId: row?.project_id || "" } : {}),
     }];
   }));
   const connectedCount = API_PROVIDERS.filter((provider) => credentials[provider].connected).length;
@@ -36,27 +40,36 @@ export async function getUserApiCredentialStatus(userId, env = process.env) {
     ready: credentials.openai.connected || credentials.google.connected,
     collaborationReady: API_PROVIDERS.every((provider) => credentials[provider].connected),
     mediaReady: credentials.openai.connected || credentials.google.connected,
-    videoReady: credentials.google.connected,
+    videoReady: credentials.google.connected && (credentials.google.service !== "cloud" || Boolean(credentials.google.projectId)),
     connectedCount,
     credentials,
   };
 }
 
-export async function saveUserApiCredential(userId, provider, apiKey, env = process.env) {
+export async function saveUserApiCredential(userId, provider, apiKey, env = process.env, { service, projectId, verify = true, request = fetch } = {}) {
   const normalizedProvider = normalizeProvider(provider);
   const normalizedKey = validateApiKey(apiKey);
+  const cloud = normalizedProvider === "google" && service === "cloud";
+  if (normalizedProvider === "google" && service && !GOOGLE_SERVICES.includes(service)) throw credentialError("Choose where this Gemini key is billed.", 400);
+  const project = cloud ? normalizeGoogleProject(projectId) : "";
+  if (cloud && String(projectId || "").trim() && !project) throw credentialError("Enter the Google Cloud project ID, for example my-project-123456.", 400);
+  // A Google Cloud key is checked against the Cloud service before it is saved, so a key that only
+  // works on the prepaid Gemini API is reported here and not in the middle of a job.
+  if (cloud && verify) await verifyGoogleCloudKey(normalizedKey, project, modelFor(env, "assistant.reply", "google"), request);
   await ensureCredentialsTable(env);
   await getPool(env).query(
     `INSERT INTO market_agent_user_api_credentials
-      (user_id, provider, encrypted_key, key_hint, status, connected_at, updated_at)
-     VALUES ($1, $2, $3, $4, 'connected', NOW(), NOW())
+      (user_id, provider, encrypted_key, key_hint, status, connected_at, updated_at, service, project_id)
+     VALUES ($1, $2, $3, $4, 'connected', NOW(), NOW(), $5, $6)
      ON CONFLICT (user_id, provider) DO UPDATE SET
        encrypted_key = EXCLUDED.encrypted_key,
        key_hint = EXCLUDED.key_hint,
        status = 'connected',
        connected_at = NOW(),
-       updated_at = NOW()`,
-    [userId, normalizedProvider, encryptApiKey(normalizedKey, env), normalizedKey.slice(-4)],
+       updated_at = NOW(),
+       service = EXCLUDED.service,
+       project_id = EXCLUDED.project_id`,
+    [userId, normalizedProvider, encryptApiKey(normalizedKey, env), normalizedKey.slice(-4), cloud ? "cloud" : "", project],
   );
   return getUserApiCredentialStatus(userId, env);
 }
@@ -75,12 +88,13 @@ export async function loadUserApiEnv(userId, env = process.env, { brandBuilder =
   env = await withAiSettings(env);
   await ensureCredentialsTable(env);
   const result = await getPool(env).query(
-    `SELECT provider, encrypted_key
+    `SELECT provider, encrypted_key, service, project_id
        FROM market_agent_user_api_credentials
       WHERE user_id = $1 AND status = 'connected'`,
     [userId],
   );
   const keys = Object.fromEntries(API_PROVIDERS.map((provider) => [provider, ""]));
+  const ownGoogle = result.rows.find((row) => row.provider === "google");
   for (const row of result.rows) {
     if (!API_PROVIDERS.includes(row.provider)) continue;
     try {
@@ -109,6 +123,9 @@ export async function loadUserApiEnv(userId, env = process.env, { brandBuilder =
     [ENVIRONMENT_KEYS.openai]: hasPrivateCore ? keys.openai : usePlatformWorkKeys ? platformKeys.openai : "",
     [ENVIRONMENT_KEYS.google]: hasPrivateCore ? keys.google : usePlatformWorkKeys ? platformKeys.google : "",
     [ENVIRONMENT_KEYS.anthropic]: hasPrivateCore ? keys.anthropic : usePlatformWorkKeys ? platformKeys.anthropic : "",
+    // The Google service follows whichever key is in use: the account's own, or the deployment's.
+    GOOGLE_API_SERVICE: hasPrivateCore ? (ownGoogle?.service === "cloud" ? "cloud" : "gemini") : env.GOOGLE_API_SERVICE === "cloud" ? "cloud" : "gemini",
+    GOOGLE_CLOUD_PROJECT: hasPrivateCore ? ownGoogle?.project_id || "" : String(env.GOOGLE_CLOUD_PROJECT || ""),
     MARKET_AGENT_ACCESS_MODE: accessMode,
     MARKET_AGENT_TEXT_ONLY: accessMode === "managed" || accessMode === "trial" ? "true" : "false",
     MARKET_AGENT_MEDIA_BILLING_OWNER: hasPrivateCore ? "user" : "disabled",
@@ -130,6 +147,8 @@ async function ensureCredentialsTable(env) {
       PRIMARY KEY (user_id, provider)
     )
   `);
+  await getPool(env).query(`ALTER TABLE market_agent_user_api_credentials
+    ADD COLUMN IF NOT EXISTS service TEXT NOT NULL DEFAULT '', ADD COLUMN IF NOT EXISTS project_id TEXT NOT NULL DEFAULT ''`);
   credentialsTableReady = true;
 }
 

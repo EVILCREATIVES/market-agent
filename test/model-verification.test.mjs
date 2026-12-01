@@ -96,3 +96,39 @@ test("the admin model list covers connected providers and survives a failed look
   assert.equal(calls.length, 2);
   assert.doesNotMatch(JSON.stringify(models), /key/);
 });
+
+test("a Gemini connection on Google Cloud sends every request to the Cloud service", async (t) => {
+  const { googleInteractionsUrl, googleModelLookupUrl, googleModelUrl, googleSdkBaseUrl, imageStepsFromContent, verifyGoogleCloudKey } = await import("../server/google-api.mjs");
+  const { createImage } = await import("../server/media.mjs");
+  const prepaid = { GOOGLE_GENERATIVE_AI_API_KEY: "key" };
+  const cloud = { ...prepaid, GOOGLE_API_SERVICE: "cloud", GOOGLE_CLOUD_PROJECT: "brand-studio-123" };
+  assert.equal(googleModelUrl(prepaid, "gemini-3.8-flash"), "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent");
+  assert.equal(googleSdkBaseUrl(prepaid), undefined);
+  assert.equal(googleModelUrl(cloud, "gemini-3.8-flash"), "https://aiplatform.googleapis.com/v1/projects/brand-studio-123/locations/global/publishers/google/models/gemini-3.8-flash:generateContent");
+  assert.equal(googleModelUrl({ ...cloud, GOOGLE_CLOUD_PROJECT: "" }, "gemini-3.8-flash"), "https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-3.8-flash:generateContent");
+  assert.equal(googleSdkBaseUrl(cloud), "https://aiplatform.googleapis.com/v1/projects/brand-studio-123/locations/global/publishers/google");
+  assert.equal(googleInteractionsUrl(cloud, "abc"), "https://aiplatform.googleapis.com/v1beta1/projects/brand-studio-123/locations/global/interactions/abc");
+  assert.throws(() => googleInteractionsUrl({ ...cloud, GOOGLE_CLOUD_PROJECT: "Not A Project" }), /project ID/);
+  assert.match(googleModelLookupUrl(cloud, "gemini-3.8-flash"), /aiplatform\.googleapis\.com\/v1beta1\/publishers\/google\/models\/gemini-3\.8-flash$/);
+
+  const requests = [];
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    requests.push({ url: String(url), body: JSON.parse(options.body), key: options.headers["x-goog-api-key"] });
+    return Response.json({ candidates: [{ content: { parts: [{ inlineData: { mimeType: "image/png", data: "aW1hZ2U=" } }] } }],
+      usageMetadata: { promptTokenCount: 40, candidatesTokensDetails: [{ modality: "IMAGE", tokenCount: 1680 }] } });
+  });
+  const image = await createImage({ prompt: "A ceramic mug", aspect_ratio: "4:5", resolution: "2K" }, cloud);
+  assert.match(requests[0].url, /aiplatform\.googleapis\.com\/v1\/projects\/brand-studio-123\/.*gemini-nano-banana-2\.1:generateContent$/);
+  assert.deepEqual(requests[0].body.generationConfig, { responseModalities: ["IMAGE"], imageConfig: { aspectRatio: "4:5", imageSize: "2K" } });
+  assert.equal(requests[0].key, "key");
+  assert.deepEqual(image.steps[0].content[0], { type: "image", data: "aW1hZ2U=", mime_type: "image/png" });
+  assert.deepEqual(image.usage, { total_input_tokens: 40, output_tokens_by_modality: [{ modality: "IMAGE", tokens: 1680 }] });
+  assert.deepEqual(imageStepsFromContent({}).steps[0].content, []);
+
+  await verifyGoogleCloudKey("key", "brand-studio-123", "gemini-3.8-flash", async (url) => {
+    assert.match(String(url), /:countTokens$/);
+    return Response.json({ totalTokens: 1 });
+  });
+  await assert.rejects(verifyGoogleCloudKey("key", "", "gemini-3.8-flash", async () => Response.json({ error: { message: "API not enabled" } }, { status: 403 })),
+    /Agent Platform API.*API not enabled/);
+});

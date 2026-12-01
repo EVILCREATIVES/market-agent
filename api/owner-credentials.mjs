@@ -15,7 +15,7 @@ export default async function handler(req, res) {
     ];
     const missing = keys.filter(([, key]) => !key).map(([provider]) => provider);
     if (missing.length) return res.status(409).json({ error: "One or more previously stored API keys are unavailable in production." });
-    for (const [provider, apiKey] of keys) await saveUserApiCredential(userId, provider, apiKey);
+    for (const [provider, apiKey] of keys) await saveUserApiCredential(userId, provider, apiKey, process.env, { service: process.env.GOOGLE_API_SERVICE, projectId: process.env.GOOGLE_CLOUD_PROJECT, verify: false });
     return res.status(200).json(await getUserApiCredentialStatus(userId));
   } catch (error) {
     return res.status(error.statusCode || 500).json({ error: error.message || "Stored API connections could not be restored." });

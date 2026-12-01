@@ -7,6 +7,7 @@ import { getPool, loadApprovedBrandForProject } from "./db.mjs";
 import { approvedBrandInstructions } from "./brand-canon.mjs";
 import { getMediaBudgetSummary, getUserMediaBudgetCents, updateUserMediaBudget } from "./media-budget.mjs";
 import { assertSafeSvgMarkup } from "./svg-safety.mjs";
+import { googleHeaders, googleInteractionsUrl, googleModelUrl, imageStepsFromContent, normalizeGoogleProject, usesGoogleCloud } from "./google-api.mjs";
 
 // Maximum estimates in cents. Google publishes per-image prices by resolution. OpenAI bills image tokens
 // and publishes no per-image table for these models, so its ceilings are deliberately generous; the
@@ -40,7 +41,7 @@ export async function listMediaJobs(userId, projectId, env = process.env) {
     jobs,
     summary: await getMediaBudgetSummary(userId, env),
     configured: !textOnlyAccess(env) && Boolean(env.GOOGLE_GENERATIVE_AI_API_KEY || env.OPENAI_API_KEY),
-    videoConfigured: !textOnlyAccess(env) && Boolean(env.GOOGLE_GENERATIVE_AI_API_KEY),
+    videoConfigured: !textOnlyAccess(env) && Boolean(env.GOOGLE_GENERATIVE_AI_API_KEY) && (!usesGoogleCloud(env) || Boolean(normalizeGoogleProject(env.GOOGLE_CLOUD_PROJECT))),
   };
 }
 
@@ -297,6 +298,13 @@ export async function createImage(job, env) {
   const task = sourceImage ? "media.edit" : "media.image";
   const provider = providerFor(env, task);
   if (provider === "openai") return sourceImage ? openAIImageEdit(job, sourceImage, env) : openAIImage(job, env);
+  if (usesGoogleCloud(env)) {
+    // Google Cloud generates images through generateContent.
+    return imageStepsFromContent(await googleContent(modelFor(env, task, "google"), {
+      contents: [{ role: "user", parts: [{ text: job.prompt }, ...(sourceImage ? [{ inlineData: { mimeType: sourceImage.mimeType, data: sourceImage.bytes.toString("base64") } }] : [])] }],
+      generationConfig: { responseModalities: ["IMAGE"], imageConfig: { aspectRatio: job.aspect_ratio, imageSize: job.resolution } },
+    }, env));
+  }
   return googleInteraction({
     model: modelFor(env, task, "google"),
     input: [{ type: "text", text: job.prompt }, ...(sourceImage ? [{ type: "image", data: sourceImage.bytes.toString("base64"), mime_type: sourceImage.mimeType }] : [])],
@@ -314,6 +322,14 @@ const vectorSchema = { type: "object", properties: { svg: { type: "string" } }, 
 
 
 async function createGeminiVector(job, env) {
+  if (usesGoogleCloud(env)) {
+    const reply = await googleContent(modelFor(env, "media.vectorAuthor", "google"), {
+      contents: [{ role: "user", parts: [{ text: vectorAuthorPrompt(job.prompt, "google", env).input }] }],
+      generationConfig: { maxOutputTokens: tokenLimit(env, "media.vectorAuthor", 6500), responseMimeType: "application/json", responseJsonSchema: vectorSchema },
+    }, env);
+    const drawn = (reply.candidates || []).flatMap((candidate) => candidate.content?.parts || []).map((part) => part.text || "").join("");
+    return vectorOutput(drawn, {});
+  }
   const data = await googleInteraction({
     model: modelFor(env, "media.vectorAuthor", "google"),
     input: vectorAuthorPrompt(job.prompt, "google", env).input,
@@ -456,16 +472,17 @@ export function vectorAuthorPrompt(prompt, provider, env) {
 }
 
 async function createVideo(job, env) {
+  const format = {
+    type: "video",
+    aspect_ratio: job.aspect_ratio,
+    resolution: job.resolution,
+    ...(job.duration_seconds ? { duration: `${Number(job.duration_seconds)}s` } : {}),
+  };
   return googleInteraction({
     model: modelFor(env, "media.video", "google"),
     input: buildVideoPrompt(job.prompt, job.duration_seconds, env),
-    response_format: {
-      type: "video",
-      aspect_ratio: job.aspect_ratio,
-      resolution: job.resolution,
-      ...(job.duration_seconds ? { duration: `${Number(job.duration_seconds)}s` } : {}),
-      delivery: "uri",
-    },
+    // Google Cloud delivers a URI only into a Cloud Storage bucket, so it returns the clip inline instead.
+    response_format: usesGoogleCloud(env) ? [{ ...format, delivery: "inline" }] : { ...format, delivery: "uri" },
     generation_config: { video_config: { task: "text_to_video" } },
     background: true,
     store: true,
@@ -473,12 +490,17 @@ async function createVideo(job, env) {
 }
 
 async function googleInteraction(body, env) {
-  const response = await fetch("https://generativelanguage.googleapis.com/v1beta/interactions", {
+  return googleRequest(googleInteractionsUrl(env), body, env);
+}
+
+async function googleContent(model, body, env) {
+  return googleRequest(googleModelUrl(env, model), body, env);
+}
+
+async function googleRequest(url, body, env) {
+  const response = await fetch(url, {
     method: "POST",
-    headers: {
-      "x-goog-api-key": env.GOOGLE_GENERATIVE_AI_API_KEY,
-      "Content-Type": "application/json",
-    },
+    headers: googleHeaders(env),
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(285_000),
   });
@@ -489,7 +511,7 @@ async function googleInteraction(body, env) {
 
 async function syncVideoJob(row, env) {
   try {
-    const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/interactions/${encodeURIComponent(row.external_id)}`, {
+    const response = await fetch(googleInteractionsUrl(env, row.external_id), {
       headers: { "x-goog-api-key": env.GOOGLE_GENERATIVE_AI_API_KEY },
       signal: AbortSignal.timeout(25_000),
     });
@@ -734,6 +756,7 @@ function providerError(status, data) {
 
 function safeProviderError(error) {
   const value = String(error?.message || "Media creation failed.");
+  if (/prepay|credits? (?:are|is) depleted|insufficient.quota|exceeded your current quota|billing (?:account|is)/i.test(value)) return "The connected API account has run out of credit. Add credit with the provider, or change the connection in Integrations.";
   if (/api key|credential|authentication|permission/i.test(value)) return "Media creation is not fully configured for this project.";
   if (/model.*(?:not found|not supported|not authorized|does not exist|not available)|unsupported.*output format/i.test(value)) return "The connected API does not currently support this artwork format.";
   return value.slice(0, 500);
