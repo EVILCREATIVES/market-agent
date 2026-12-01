@@ -1,5 +1,5 @@
 import { withAiSettings } from "./ai-settings.mjs";
-import { instruction, securedInstructions } from "./ai-prompts.mjs";
+import { assembleSystemPrompt, instruction, securedInstructions } from "./ai-prompts.mjs";
 import { behaviorEnabled, behaviorValue, modelFor, providerFor, taskEffort, tokenLimit } from "./ai-model-catalog.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import questions from "../src/operational/brand-builder-questions.json" with { type: "json" };
@@ -95,25 +95,6 @@ const visualSchema = object({
   motion: object(strings("timing", "transition", "avoid")),
   applications: list(object({ ...strings("format", "headline", "copy", "rule", "referenceId"), layout: choice("split", "poster", "editorial"), artworkKind: choice("photo", "illustration", "vector") })),
 });
-
-const houseMethod = (env) => instruction(env, "studio.identityPrinciples");
-
-const foundationMethod = (env) => instruction(env, "studio.foundation");
-const identityMethod = (env) => instruction(env, "studio.identity");
-
-const manifestoMethod = (env) => instruction(env, "studio.manifesto", {
-  minWords: behaviorValue(env, "manifesto.minWords"),
-  maxWords: behaviorValue(env, "manifesto.maxWords"),
-  paragraphFormat: behaviorEnabled(env, "manifesto.oneParagraph") ? "one paragraph" : "a short statement",
-});
-
-const bibleMethod = (env) => instruction(env, "studio.bible", { manifestoInstructions: manifestoMethod(env) });
-
-const expressionMethod = (env) => instruction(env, "studio.expression");
-const revisionMethod = (env) => instruction(env, "studio.revision");
-const critiqueMethod = (env) => instruction(env, "studio.critique");
-const visualMethod = (env) => instruction(env, "studio.guidelines");
-const semanticMethod = (env) => instruction(env, "studio.cube");
 
 export function ensureBuilderTables(database) {
   if (!schemaByDatabase.has(database)) {
@@ -583,7 +564,7 @@ async function reason(action, account, workspace, data, body, database, env) {
     const feedback = relevantBrandLessons(data.memory, { context: "Brand Bible", direction: brief });
     const candidate = await draftWithFeedback({
       task: "brand.foundation",
-      system: instruction(accessEnv, "studio.composeFoundation", { identityPrinciples: houseMethod(accessEnv), foundationInstructions: foundationMethod(accessEnv), identityInstructions: identityMethod(accessEnv) }),
+      system: assembleSystemPrompt(accessEnv, "studio.composeFoundation"),
       payload: {
         creatorAnswers: guide.answers, previousBrief: guide.background, project, sources, relationships, feedback,
         previous: data.draft.foundation || data.pendingFoundation?.foundation || null,
@@ -633,7 +614,7 @@ async function reason(action, account, workspace, data, body, database, env) {
   const designTheme = materials && normalizeBrandTheme(useSavedBrandColors(chosenDirection.theme, materials.palette), chosenDirection.theme);
   const prepareDesign = () => draftWithFeedback({
     task: "brand.guidelines",
-    system: instruction(accessEnv, "studio.composeGuidelines", { identityPrinciples: houseMethod(accessEnv), guidelinesInstructions: visualMethod(accessEnv) }),
+    system: assembleSystemPrompt(accessEnv, "studio.composeGuidelines"),
     payload: { project, creatorAnswers: payload.creatorAnswers, foundation: draft.foundation, direction: chosenDirection, materials, theme: designTheme, note },
     schema: visualSchema, maxTokens: 3000, effort: "low",
   }, accessEnv, feedback, (value) => [
@@ -663,12 +644,12 @@ async function reason(action, account, workspace, data, body, database, env) {
     const [bible, expression, design] = await Promise.all([
       draftWithFeedback({
         task: "brand.bible",
-        system: instruction(accessEnv, "studio.composeBible", { identityPrinciples: houseMethod(accessEnv), bibleInstructions: bibleMethod(accessEnv), critiqueInstructions: critiqueMethod(accessEnv) }),
+        system: assembleSystemPrompt(accessEnv, "studio.composeBible"),
         payload: { ...payload, materials }, schema: bibleSchema, maxTokens: 6500, effort: "low",
       }, accessEnv, feedback, chapterLines, (value) => normalizeBrandBible(value, draftForValidation, chosenDirection, { publication: true, env: accessEnv })),
       draftWithFeedback({
         task: "brand.cube",
-        system: instruction(accessEnv, "studio.composeCube", { identityPrinciples: houseMethod(accessEnv), expressionInstructions: expressionMethod(accessEnv), cubeInstructions: semanticMethod(accessEnv) }),
+        system: assembleSystemPrompt(accessEnv, "studio.composeCube"),
         payload: { project, creatorAnswers: payload.creatorAnswers, foundation: draft.foundation, relationships, direction: chosenDirection },
         schema: semanticSchema, maxTokens: 6500, effort: "low",
       }, accessEnv, feedback, expressionLines, (value) => normalizeBrandExpression(value, draftForValidation, true)),
@@ -679,12 +660,7 @@ async function reason(action, account, workspace, data, body, database, env) {
     const [revised, design] = await Promise.all([
       draftWithFeedback({
         task: "brand.revision",
-        system: instruction(accessEnv, "studio.composeRevision", {
-          identityPrinciples: houseMethod(accessEnv),
-          bibleInstructions: bibleMethod(accessEnv),
-          expressionInstructions: expressionMethod(accessEnv),
-          revisionInstructions: revisionMethod(accessEnv),
-        }),
+        system: assembleSystemPrompt(accessEnv, "studio.composeRevision"),
         payload, schema: systemSchema, maxTokens: 11_200,
       }, accessEnv, feedback, (value) => [...chapterLines(value), ...expressionLines(value)],
         (value) => normalizeBrandSystem(value, draftForValidation, chosenDirection, { checkManifesto: !editedSection || editedSection.id === "purpose", env: accessEnv })),
@@ -780,6 +756,21 @@ export function missingArtworkSlots(system, workspace, assets) {
   return slots.map((slot) => ({ ...slot, signature: brandStudyArtwork(system, slot.index).signature }));
 }
 
+export function buildStudyArtworkPrompt(system, study, format, logo, env) {
+  const vector = format === "svg";
+  const art = system.design;
+  return logo ? instruction(env, "studio.logoConcept", {
+    conceptDirection: instruction(env, "studio.logoDirection." + logo.name.toLowerCase()),
+    brandDetails: JSON.stringify({ name: system.name, idea: system.idea, visualDirection: system.theme.direction, colors: art?.palette, style: art?.style }),
+  })
+    : instruction(env, "studio.artwork", {
+      mediaDirection: vector ? instruction(env, "studio.vectorDirection") : instruction(env, "studio.rasterDirection", {
+        format: study.artworkKind === "illustration" ? "illustration" : "photo-style image",
+      }),
+      brandDetails: JSON.stringify({ brand: system.name, idea: system.idea, style: art?.style, direction: art?.rationale || system.theme.direction, colors: art?.palette, photography: art?.photography, composition: art?.composition, use: study.format, subject: [study.headline, study.copy].filter(Boolean).join(" "), rule: study.rule }),
+    });
+}
+
 async function createStudyArtwork(account, workspace, data, body, accessEnv, { defer = false, automatic = false } = {}) {
   const system = publicationSystem(data, Number(body.version));
   const index = Number(body.index);
@@ -788,17 +779,7 @@ async function createStudyArtwork(account, workspace, data, body, accessEnv, { d
   const { study, signature, logo } = target;
   if (logo && body.format !== "svg") throw fail("Logo concepts use the editable SVG format.");
   const vector = body.format === "svg";
-  const art = system.design;
-  const prompt = logo ? instruction(accessEnv, "studio.logoConcept", {
-    conceptDirection: instruction(accessEnv, "studio.logoDirection." + logo.name.toLowerCase()),
-    brandDetails: JSON.stringify({ name: system.name, idea: system.idea, visualDirection: system.theme.direction, colors: art?.palette, style: art?.style }),
-  })
-    : instruction(accessEnv, "studio.artwork", {
-      mediaDirection: vector ? instruction(accessEnv, "studio.vectorDirection") : instruction(accessEnv, "studio.rasterDirection", {
-        format: study.artworkKind === "illustration" ? "illustration" : "photo-style image",
-      }),
-      brandDetails: JSON.stringify({ brand: system.name, idea: system.idea, style: art?.style, direction: art?.rationale || system.theme.direction, colors: art?.palette, photography: art?.photography, composition: art?.composition, use: study.format, subject: [study.headline, study.copy].filter(Boolean).join(" "), rule: study.rule }),
-    });
+  const prompt = buildStudyArtworkPrompt(system, study, body.format, logo, accessEnv);
   const job = await generateBrandArtwork(account.userId, { projectId: workspace.id, sourceAssetId: vector ? "" : body.sourceAssetId }, accessEnv, {
     signature, format: body.format, prompt, title: logo ? `${logo.name} logo concept` : `${study.format} · ${vector ? "Vector study" : "Image study"}`, automatic,
     aspectRatio: study.layout === "poster" ? "3:2" : "1:1",

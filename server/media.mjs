@@ -306,7 +306,7 @@ const vectorSchema = { type: "object", properties: { svg: { type: "string" } }, 
 async function createGeminiVector(job, env) {
   const data = await googleInteraction({
     model: modelFor(env, "media.vectorAuthor", "google"),
-    input: `${job.prompt}\n${instruction(env, "media.svg")}`,
+    input: vectorAuthorPrompt(job.prompt, "google", env).input,
     response_format: { type: "text", mime_type: "application/json", schema: vectorSchema },
     generation_config: { max_output_tokens: tokenLimit(env, "media.vectorAuthor", 6500) },
     store: false,
@@ -321,8 +321,7 @@ async function createOpenAIVector(job, env) {
     headers: { Authorization: `Bearer ${env.OPENAI_API_KEY}`, "Content-Type": "application/json" },
     body: JSON.stringify({
       model: modelFor(env, "media.vectorAuthor", "openai"),
-      instructions: instruction(env, "media.svg"),
-      input: job.prompt,
+      ...vectorAuthorPrompt(job.prompt, "openai", env),
       max_output_tokens: tokenLimit(env, "media.vectorAuthor", 6500),
       text: { format: { type: "json_schema", name: "vector_drawing", strict: true, schema: vectorSchema } },
       store: false,
@@ -407,10 +406,19 @@ function imageSize(aspect) {
   return ["3:2", "16:9"].includes(aspect) ? "1536x1024" : "1024x1024";
 }
 
+export function buildVideoPrompt(prompt, seconds, env) {
+  return instruction(env, "media.video", { job: prompt, job2: seconds, job3: seconds });
+}
+
+export function vectorAuthorPrompt(prompt, provider, env) {
+  const instructions = instruction(env, "media.svg");
+  return provider === "google" ? { input: prompt + "\n" + instructions } : { instructions, input: prompt };
+}
+
 async function createVideo(job, env) {
   return googleInteraction({
     model: modelFor(env, "media.video", "google"),
-    input: instruction(env, "media.video", { job: job.prompt, job2: job.duration_seconds, job3: job.duration_seconds }),
+    input: buildVideoPrompt(job.prompt, job.duration_seconds, env),
     response_format: {
       type: "video",
       aspect_ratio: job.aspect_ratio,
@@ -529,7 +537,7 @@ function calculateActualCost(kind, usage = {}, fallback) {
   return Math.max(1, Math.ceil(dollars * 100));
 }
 
-function buildMediaPrompt(kind, workspace, recentRuns, direction, env) {
+export function buildMediaPrompt(kind, workspace, recentRuns, direction, env) {
   const brand = workspace.brand && typeof workspace.brand === "object" ? workspace.brand : {};
   const latestContent = recentRuns
     .map((run) => String(run?.output || "").slice(0, 2500))

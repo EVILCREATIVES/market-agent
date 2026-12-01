@@ -1,4 +1,4 @@
-import { instruction, securedInstructions } from "./ai-prompts.mjs";
+import { assembleSystemPrompt, instruction, securedInstructions } from "./ai-prompts.mjs";
 import { behaviorEnabled, modelFor, preferredOrder, providerFor, tokenLimit } from "./ai-model-catalog.mjs";
 import { createAnthropic } from "@ai-sdk/anthropic";
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
@@ -53,7 +53,7 @@ export async function runMarketingAgent(payload, env = process.env) {
   if (sectorRequest || strategyRequest) {
     const coverage = sectorCoverage(sectorExpertise);
     if (!positioningId && (sectorRequest || !coverage.readyForStrategy || sectorExpertiseNeedsRefresh(sectorExpertise))) {
-      sectorExpertise = await generateSectorExpertise({ workspace: workingWorkspace, prompt, useWeb }, env);
+      sectorExpertise = await generateSectorExpertise({ workspace: workingWorkspace, prompt, useWeb, taskBrief: sectorRequest ? taskInstruction : "" }, env);
       workingWorkspace = { ...workingWorkspace, sectorExpertise };
       if (strategyRequest && (!sectorCoverage(sectorExpertise).readyForStrategy || Date.now() - startedAt > 95_000)) {
         const ready = sectorCoverage(sectorExpertise).readyForStrategy;
@@ -82,8 +82,8 @@ export async function runMarketingAgent(payload, env = process.env) {
   const task = instruction(env, "agent.run", {
     projectContext: context,
     deliveryAccess: deliveryState,
-    intensity: campaignIntensityInstructions[intensity],
-    taskInstruction: instruction,
+    intensity: instruction(env, campaignIntensityInstructions[intensity]),
+    taskInstruction,
     userDirection: prompt || "Use your best judgment and produce the complete deliverable.",
   });
 
@@ -165,7 +165,7 @@ export async function researchPublicLinkedInProfiles(payload, env = process.env)
   })).filter((row) => row.people);
   if (!rows.length) throw new Error("The visible People table has no names to research.");
   const schema = linkedInProfileResearchSchema();
-  const system = instruction(env, "linkedin.system", { operatorSystem: operatorInstructions(env) });
+  const system = assembleSystemPrompt(env, "linkedin.system");
   const prompt = instruction(env, "linkedin.search", { rows: JSON.stringify(rows, null, 2) });
 
   let result;
@@ -202,7 +202,7 @@ export async function researchPublicLinkedInProfiles(payload, env = process.env)
         const grounded = await generateGoogleGroundedResearch({ env, task: "linkedin.search", system, prompt });
         result = await generateGoogleStructured({
           env, task: "linkedin.extract",
-          system: instruction(env, "linkedin.verifySystem", { system }),
+          system: assembleSystemPrompt(env, "linkedin.verifySystem"),
           prompt: instruction(env, "linkedin.verify", { rows: JSON.stringify(rows, null, 2), grounded: grounded.text }),
           schema,
         });
@@ -336,10 +336,11 @@ export async function generateSectorExpertise(payload, env = process.env, readEv
     fallbackContext = context.map((source) => source.text).filter(Boolean).join("\n").slice(0, 3_000);
   }
   const direction = String(payload?.prompt || "").slice(0, 2_000);
-  const researchPrompt = instruction(env, "sector.search", {
+  const searchBrief = instruction(env, "sector.search", {
     value1: (companyContext || savedMaterials || fallbackContext || "The company supplied limited context.").slice(0, 1_200),
     direction: direction.slice(0, 600) || "Find material outside evidence that could change whom the project targets and how it positions itself.",
   });
+  const researchPrompt = payload?.taskBrief ? `${searchBrief}\n\nACTION PLAYBOOK\n${payload.taskBrief}` : searchBrief;
   const providers = sectorResearchProviders(env, "sector.search");
   const openai = providers.find(({ provider }) => provider === "openai");
   const fallback = openai && sectorResearchProviders(env, "sector.searchFallback")[0];
@@ -411,7 +412,7 @@ export async function generateSectorExpertise(payload, env = process.env, readEv
   const extraction = {
     env,
     name: "sector_expertise",
-    system: instruction(env, "sector.analysisSystem", { operatorSystem: operatorInstructions(env) }),
+    system: assembleSystemPrompt(env, "sector.analysisSystem"),
     prompt: instruction(env, "sector.analysis", {
       value1: JSON.stringify({ name: workspace.name, context: companyContext || fallbackContext, notes: String(workspace.notes || "").slice(0, 1200), materials: savedMaterials.slice(0, 5_000), corrections: existing.items.filter((item) => item.userCorrected).map(({ statement }) => statement).slice(0, 12), pastResults: String(workspace.performanceContext || "").slice(0, 4_000) }),
       pages: JSON.stringify(pages),
@@ -575,6 +576,7 @@ export async function generateSectorStrategy(payload, env = process.env) {
     throw error;
   }
   const task = String(payload?.prompt || "Create the strongest campaign experiment for this project.").slice(0, 8_000);
+  const playbook = instruction(env, actionInstructions[payload?.action] || actionInstructions.campaign);
   const evidence = JSON.stringify(expertise, null, 2).slice(0, 55_000);
   const focusedDirection = focus ? instruction(env, "strategy.positioning", { focus: JSON.stringify(focus) }) : "";
   const outbound = expertise.brief.outbound;
@@ -582,10 +584,10 @@ export async function generateSectorStrategy(payload, env = process.env) {
   const base = instruction(env, "strategy.context", {
     value1: buildContext(workspace, task, env),
     evidence,
-    task,
+    task: `${task}\n\nACTION PLAYBOOK\nFollow this guidance within the user's requested scope and timing.\n${playbook}`,
     focusedDirection,
     outboundDirection,
-    payload: String(payload?.intensity || "assertive"),
+    payload: instruction(env, campaignIntensityInstructions[normalizeCampaignIntensity(payload?.intensity)]),
   });
   const researcher = await runStrategicRole("research", instruction(env, "strategy.research", { base }), env);
   const creative = await runStrategicRole("creative", instruction(env, "strategy.creative", { base, researcher: researcher.text.slice(0, 24_000) }), env);
@@ -600,13 +602,13 @@ export async function generateSectorStrategy(payload, env = process.env) {
     sources: JSON.stringify(sources, null, 2),
     userCorrections: JSON.stringify(userCorrections, null, 2),
   });
-  let rawPlan = await generateStructuredObject({ env, name: "sector_campaign_territories", system: instruction(env, "strategy.reconciliationSystem", { operatorSystem: operatorInstructions(env) }), prompt: reconcilePrompt, schema: strategyPlanSchema() });
+  let rawPlan = await generateStructuredObject({ env, name: "sector_campaign_territories", system: assembleSystemPrompt(env, "strategy.reconciliationSystem"), prompt: reconcilePrompt, schema: strategyPlanSchema() });
   let strategyPlan = restrictStrategyEvidence(normalizeStrategyPlan(rawPlan, workspace.name), sources, expertise);
   if (strategyPlan.territories.length < 3) {
     rawPlan = await generateStructuredObject({
       env,
       name: "regenerated_sector_campaign_territories",
-      system: instruction(env, "strategy.regenerationSystem", { operatorSystem: operatorInstructions(env) }),
+      system: assembleSystemPrompt(env, "strategy.regenerationSystem"),
       prompt: instruction(env, "strategy.regeneration", { reconcilePrompt }),
       schema: strategyPlanSchema(),
     });
@@ -622,7 +624,7 @@ export async function generateSectorStrategy(payload, env = process.env) {
   const rawExperimentPlan = await generateStructuredObject({
     env,
     name: "campaign_experiment",
-    system: instruction(env, "strategy.experimentSystem", { operatorSystem: operatorInstructions(env) }),
+    system: assembleSystemPrompt(env, "strategy.experimentSystem"),
     prompt: instruction(env, "strategy.experiment", { base, selected: JSON.stringify(selected, null, 2) }),
     schema: experimentPlanSchema(),
   });
@@ -721,7 +723,7 @@ async function generateResearchPlan(payload, env = process.env) {
   return generateStructuredObject({
     env,
     name: "market_opportunity_plan",
-    system: instruction(env, "sector.opportunitySystem", { operatorSystem: operatorInstructions(env) }),
+    system: assembleSystemPrompt(env, "sector.opportunitySystem"),
     prompt: instruction(env, "sector.opportunity", {
       value1: buildContext(workspace, "", env),
       result: String(result.output || "").slice(0, 42_000),
@@ -939,7 +941,7 @@ export async function runProjectConversation(payload, env = process.env) {
     history: history || "No earlier conversation.",
     message,
   });
-  const conversationSystem = instruction(env, "assistant.replySystem", { operatorSystem: operatorInstructions(env) });
+  const conversationSystem = assembleSystemPrompt(env, "assistant.replySystem");
   const provider = providerFor(env, "assistant.reply");
   if (provider === "openai") {
     const response = await createOpenAIResponse({
@@ -989,7 +991,7 @@ export async function planProjectInterfaceActions(payload, env = process.env) {
   return generateStructuredObject({
     env,
     name: "project_interface_actions",
-    system: instruction(env, "assistant.editSystem", { operatorSystem: operatorInstructions(env) }),
+    system: assembleSystemPrompt(env, "assistant.editSystem"),
     prompt,
     schema: projectInterfaceActionsSchema(),
     tier: shouldUseUtilityInterfacePlanner(message) ? "utility" : "advanced",
@@ -1020,7 +1022,7 @@ export async function rewriteProspectInvitation(payload, env = process.env) {
   const result = await generateStructuredObject({
     env,
     name: "prospect_invitation_revision",
-    system: instruction(env, "campaign.invitationEditSystem", { operatorSystem: operatorInstructions(env) }),
+    system: assembleSystemPrompt(env, "campaign.invitationEditSystem"),
     prompt: instruction(env, "campaign.invitationEdit", {
       projectName,
       projectWebsite,
@@ -3170,7 +3172,7 @@ async function runCollaborativePanel(task, useWeb, env) {
   if (env.OPENAI_API_KEY) analysisPromises.push(createOpenAIResponse({
       env,
       model: openAIModel,
-      system: instruction(env, "panel.executionReviewer", { operatorSystem: operatorInstructions(env) }),
+      system: assembleSystemPrompt(env, "panel.executionReviewer"),
       prompt: independentPrompt,
       useWeb,
       maxOutputTokens: tokenLimit(env, "panel.review", 3200),
@@ -3181,14 +3183,14 @@ async function runCollaborativePanel(task, useWeb, env) {
   if (env.GOOGLE_GENERATIVE_AI_API_KEY) analysisPromises.push(generateGoogleText({
       env,
       model: googleModel,
-      system: instruction(env, "panel.marketReviewer", { operatorSystem: operatorInstructions(env) }),
+      system: assembleSystemPrompt(env, "panel.marketReviewer"),
       prompt: independentPrompt,
       maxOutputTokens: tokenLimit(env, "panel.review", 3200),
     }).then((response) => ({ name: "Analysis B", text: response.text })));
   if (env.ANTHROPIC_API_KEY) analysisPromises.push(generateAnthropicText({
       env,
       model: anthropicModel,
-      system: instruction(env, "panel.messageReviewer", { operatorSystem: operatorInstructions(env) }),
+      system: assembleSystemPrompt(env, "panel.messageReviewer"),
       prompt: independentPrompt,
       maxOutputTokens: tokenLimit(env, "panel.review", 3200),
     }).then((response) => ({ name: "Analysis C", text: response.text })));

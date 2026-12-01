@@ -1,9 +1,12 @@
+import { assembleSystemPrompt, canAssembleSystemPrompt, securedInstructions } from "./ai-prompts.mjs";
 import { createHmac, scrypt, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
 import { isAdminOwner, requireUser } from "./auth.mjs";
 import { getPool } from "./db.mjs";
-import { describeAiSettings, readAiSettings, saveAiSettings, settingsError } from "./ai-settings.mjs";
+import { describeAiSettings, normalizeAiSettings, readAiSettings, saveAiSettings, settingsError } from "./ai-settings.mjs";
 import { ensureBuilderTables, readMethods, saveMethod } from "./brand-builder.mjs";
+import { previewCreativePrompt } from "./admin-prompt-preview.mjs";
+import { loadUserApiEnv } from "./user-api-credentials.mjs";
 
 const derive = promisify(scrypt);
 const cookieName = "ma_admin";
@@ -93,9 +96,22 @@ export async function adminRequest(req, body, env = process.env) {
   if (req.method === "GET") {
     await ensureBuilderTables(database);
     const [current, revisions, methods] = await Promise.all([readAiSettings(database), history(database), readMethods(database)]);
-    return { body: { ...current, history: revisions, methods, catalog: describeAiSettings(env) } };
+    const context = { ...env, MARKET_AGENT_AI_SETTINGS: current.settings };
+    const accountEnv = await loadUserApiEnv(account.userId, context);
+    const brandEnv = accountEnv.MARKET_AGENT_ACCESS_MODE === "byok"
+      ? accountEnv : await loadUserApiEnv(account.userId, context, { brandBuilder: true });
+    return { body: { ...current, history: revisions, methods, catalog: describeAiSettings(env, accountEnv, brandEnv) } };
   }
   if (req.method !== "POST") throw settingsError(405, "Method not allowed.");
+  if (body?.action === "preview-system") {
+    if (typeof body.id !== "string" || !canAssembleSystemPrompt(body.id)) throw settingsError(400, "Choose a system prompt.");
+    const settings = normalizeAiSettings({ prompts: body.prompts, behavior: body.behavior });
+    return { body: { input: securedInstructions(assembleSystemPrompt({ ...env, MARKET_AGENT_AI_SETTINGS: settings }, body.id)) } };
+  }
+  if (body?.action === "preview-creative") {
+    const settings = normalizeAiSettings({ prompts: body.prompts });
+    return { body: previewCreativePrompt(body.kind, { ...env, MARKET_AGENT_AI_SETTINGS: settings }) };
+  }
   if (body?.action === "save-method") return { body: await saveMethod(database, account, body) };
   if (body?.action === "publish" || body?.action === "restore") {
     let settings = body.settings;

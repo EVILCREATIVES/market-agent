@@ -1,24 +1,37 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { ArrowLeft, Check, CircleAlert, History, LoaderCircle, LockKeyhole, RotateCcw, Search, ShieldCheck } from "lucide-react";
+import { ArrowLeft, Check, CircleAlert, History, LoaderCircle, LockKeyhole, RotateCcw, ShieldCheck } from "lucide-react";
 import { apiFetch } from "./auth";
 import BrandLogo from "./BrandLogo";
 import sections from "./operational/brand-builder-sections.json";
 import type { BrandMethod } from "./operational/brand-builder-types";
+import { adminWorkflows, creativeInputs, type CreativePreviewKind, type WorkTask } from "./admin-workflows";
 import "./admin.css";
 
-type Tab = "Instructions" | "Models" | "Behavior" | "Brand sections" | "History";
 type Provider = "openai" | "google" | "anthropic";
 type ModelSettings = Partial<Record<Provider, string>> & { preferred?: Provider; maxTokens?: number; effort?: "low" | "medium" | "high" };
 type Settings = { prompts?: Record<string, string>; models?: Record<string, ModelSettings>; behavior?: Record<string, boolean | number> };
-type PromptEntry = { id: string; group: string; label: string; template: string; variables: string[] };
-type ModelEntry = { id: string; group: string; label: string; defaults: Partial<Record<Provider, string>>; media: boolean; parallel: boolean; reasoning: boolean };
+type PromptEntry = { id: string; group: string; label: string; template: string; variables: string[]; assembled: boolean };
+type ModelEntry = { id: string; group: string; label: string; defaults: Partial<Record<Provider, string>>; providerOrder: Provider[]; available: Provider[]; media: boolean; parallel: boolean; reasoning: boolean };
 type BehaviorEntry = { id: string; group: string; label: string; default: boolean | number; min?: number; max?: number };
 type Revision = { revision: number; publishedAt: string };
 type Configuration = {
   revision: number; settings: Settings; history: Revision[]; methods: BrandMethod[];
-  catalog: { prompts: PromptEntry[]; models: ModelEntry[]; behaviors: BehaviorEntry[] };
+  catalog: { prompts: PromptEntry[]; models: ModelEntry[]; behaviors: BehaviorEntry[]; accessMode: string };
 };
-const tabs: Tab[] = ["Instructions", "Models", "Behavior", "Brand sections", "History"];
+const tabs = [
+  ...adminWorkflows.slice(0, 2), { id: "sections", label: "Brand Sections" }, ...adminWorkflows.slice(2), { id: "history", label: "History" },
+];
+const modelNotes: Record<string, string> = {
+  "assistant.setup": "Used for setup help when an analysis connection is missing.",
+  "assistant.utility": "Starts simple edits. The main workspace edit route handles a failed attempt.",
+  "linkedin.extract": "Runs after a Gemini search. The OpenAI search returns the verified links in one request.",
+  "sector.searchFallback": "Used when discovery needs another attempt and this model differs from the initial OpenAI model.",
+  sector_expertise: "With automatic routing, analysis starts with the provider that found the evidence.",
+  "media.vectorAuthor": "Used when native SVG generation is unavailable.",
+  "panel.review": "Each available reviewer runs independently when balanced review is selected.",
+};
+const accessLabels: Record<string, string> = { byok: "Your connected API keys", managed: "Managed text plan", trial: "Demo access", expired: "Setup access" };
+
 const providerNames: Record<Provider, string> = { openai: "OpenAI", google: "Gemini", anthropic: "Claude" };
 
 async function adminFetch<T>(body?: object): Promise<T> {
@@ -33,7 +46,14 @@ async function adminFetch<T>(body?: object): Promise<T> {
 export default function AdminPage() {
   const [config, setConfig] = useState<Configuration>();
   const [draft, setDraft] = useState<Settings>({});
-  const [tab, setTab] = useState<Tab>("Instructions");
+  const [tab, setTab] = useState(() => {
+    const requested = new URLSearchParams(window.location.search).get("workflow");
+    return tabs.some(({ id }) => id === requested) ? requested! : "assistant";
+  });
+  const [taskId, setTaskId] = useState(() => new URLSearchParams(window.location.search).get("task") || "");
+  const [methodEdits, setMethodEdits] = useState<Record<string, BrandMethod>>({});
+  const workflow = adminWorkflows.find(({ id }) => id === tab);
+  const task = workflow?.tasks.find(({ id }) => id === taskId) || workflow?.tasks[0];
   const [loading, setLoading] = useState(true);
   const [locked, setLocked] = useState(false);
   const [password, setPassword] = useState("");
@@ -42,6 +62,18 @@ export default function AdminPage() {
   const [error, setError] = useState("");
   const [restore, setRestore] = useState<number>();
   const dirty = Boolean(config && JSON.stringify(config.settings) !== JSON.stringify(draft));
+  const hasChapterEdits = Object.keys(methodEdits).length > 0;
+
+  function selectWorkflow(id: string, task?: string) {
+    setTab(id);
+    setTaskId(task || "");
+    setRestore(undefined);
+    const url = new URL(window.location.href);
+    url.searchParams.set("workflow", id);
+    if (task) url.searchParams.set("task", task);
+    else url.searchParams.delete("task");
+    window.history.replaceState(null, "", url);
+  }
 
   function receive(data: Configuration) {
     setConfig(data);
@@ -63,11 +95,11 @@ export default function AdminPage() {
   }, []);
 
   useEffect(() => {
-    if (!dirty) return;
+    if (!dirty && !hasChapterEdits) return;
     const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
-  }, [dirty]);
+  }, [dirty, hasChapterEdits]);
 
   async function perform(work: () => Promise<void>) {
     setBusy(true);
@@ -126,42 +158,32 @@ export default function AdminPage() {
       </form>
       : !config ? <section className="ma-admin-lock"><ShieldCheck size={22} /><h1>Admin</h1><p role="alert">{error}</p><a href="/">Back to workspace</a></section>
       : <div className="ma-admin-main">
-        <div className="ma-admin-title"><div><h1>AI administration</h1><p>Configure how Market Agent works across projects.</p></div>
+        <div className="ma-admin-title"><div><h1>AI Admin</h1><p>Open a workflow to see which model runs and edit what it’s told to do.</p></div>
           <div className="ma-admin-actions">
             <button type="button" className="secondary" onClick={() => void perform(async () => { await adminFetch({ action: "lock" }); setLocked(true); })} disabled={busy}><LockKeyhole size={15} /> Lock</button>
             <button type="button" onClick={() => void publish()} disabled={!dirty || busy}>{busy ? "Working…" : "Publish changes"}</button>
           </div>
         </div>
-        <nav className="ma-admin-tabs" aria-label="Admin sections">{tabs.map((item) => <button type="button" key={item} className={item === tab ? "active" : ""} aria-current={item === tab ? "page" : undefined} onClick={() => { setTab(item); setRestore(undefined); }}>{item}</button>)}</nav>
-        <div className="ma-admin-state"><span>{dirty ? "Unpublished changes" : config.revision ? "Published revision " + config.revision : "Built-in defaults active"}</span>{dirty && <button className="secondary" type="button" disabled={busy} onClick={() => setDraft(config.settings)}>Discard edits</button>}</div>
+        <nav className="ma-admin-tabs" aria-label="Workflows">{tabs.map(({ id, label }) => <button type="button" key={id} className={id === tab ? "active" : ""} aria-current={id === tab ? "page" : undefined} onClick={() => selectWorkflow(id)}>{label}</button>)}</nav>
+        <div className="ma-admin-state"><span>{dirty ? "Unpublished workflow changes" : config.revision ? "Published revision " + config.revision : "Built-in configuration is active"}</span>{dirty && <button className="secondary" type="button" disabled={busy} onClick={() => setDraft(config.settings)}>Discard workflow edits</button>}</div>
         {error && <p className="ma-admin-error" role="alert"><CircleAlert size={17} /> {error}</p>}
         {message && <p className="ma-admin-success" role="status"><Check size={17} /> {message}</p>}
-        {tab === "Instructions" && <Catalog items={config.catalog.prompts} status={(item) => draft.prompts?.[item.id] !== undefined} render={(entry) => <PromptEditor
-          key={entry.id} entry={entry} value={draft.prompts?.[entry.id] ?? entry.template}
-          onChange={(value) => setDraft((current) => ({ ...current, prompts: changed(current.prompts, entry.id, value === entry.template ? undefined : value) }))} />} />}
-        {tab === "Models" && <Catalog items={config.catalog.models} status={(item) => Boolean(draft.models?.[item.id])} render={(entry) => <ModelEditor
-          key={entry.id} entry={entry} value={draft.models?.[entry.id] || {}}
-          onChange={(value) => setDraft((current) => ({ ...current, models: changed(current.models, entry.id, Object.keys(value).length ? value : undefined) }))} />} />}
-        {tab === "Behavior" && <section className="ma-admin-card ma-admin-behavior">
-          <h2>Automatic behavior</h2>
-          {config.catalog.behaviors.map((entry) => <label key={entry.id}>
-            <span><small>{entry.group}</small>{entry.label}</span>
-            {typeof entry.default === "number" ? <input type="number" min={entry.min} max={entry.max} step={1}
-              value={Number(draft.behavior?.[entry.id] ?? entry.default)} onChange={(event) => setDraft((current) => ({
-                ...current, behavior: changed(current.behavior, entry.id, !event.target.value || event.target.valueAsNumber === entry.default ? undefined : event.target.valueAsNumber),
-              }))} /> : <input type="checkbox" checked={Boolean(draft.behavior?.[entry.id] ?? entry.default)} onChange={(event) => setDraft((current) => ({
-                ...current, behavior: changed(current.behavior, entry.id, event.target.checked === entry.default ? undefined : event.target.checked),
-              }))} />}
-          </label>)}
-        </section>}
-        {tab === "Brand sections" && <MethodEditor methods={config.methods} busy={busy} onSave={(method) => perform(async () => {
-          const result = await adminFetch<{ methods: BrandMethod[] }>({ action: "save-method", ...method });
-          setConfig((current) => current && { ...current, methods: result.methods });
-          setMessage("Brand section guidance published.");
-        })} />}
-        {tab === "History" && <section className="ma-admin-card ma-admin-history">
+        {workflow && task && <>
+          <TabRow label={workflow.label + " tasks"} items={workflow.tasks} selected={task.id} onSelect={(id) => selectWorkflow(workflow.id, id)} />
+          <TaskEditor key={task.id} task={task} catalog={config.catalog} published={config.settings} draft={draft} setDraft={setDraft} requestUnlock={showError} />
+        </>}
+        {tab === "sections" && <MethodEditor methods={config.methods} busy={busy} edits={methodEdits} setEdits={setMethodEdits}
+          published={config.settings} catalog={config.catalog}
+          onEditPrompt={() => selectWorkflow("brand-builder", "bible")}
+          onSave={(method) => perform(async () => {
+            const result = await adminFetch<{ methods: BrandMethod[] }>({ action: "save-method", ...method });
+            setConfig((current) => current && { ...current, methods: result.methods });
+            setMethodEdits((current) => changed(current, method.section));
+            setMessage("Chapter guidance published for future Brand Bible drafts.");
+          })} />}
+        {tab === "history" && <section className="ma-admin-card ma-admin-history">
           <h2><History size={20} /> Configuration history</h2>
-          <p>Restoring a revision publishes its instructions, models, and behavior as a new revision.</p>
+          <p>Restoring a revision republishes its prompts, routing, and automatic rules.</p>
           {[...config.history, { revision: 0, publishedAt: "" }].map(({ revision, publishedAt }) => <div key={revision}>
             <span><strong>{revision ? `Revision ${revision}` : "Built-in defaults"}</strong>{publishedAt && <small>{new Date(publishedAt).toLocaleString()}</small>}</span>
             {revision === config.revision ? <small>Current</small> : restore === revision
@@ -180,36 +202,176 @@ function changed<T>(values: Record<string, T> | undefined, id: string, value?: T
   return result;
 }
 
-function Catalog<T extends { id: string; group: string; label: string }>({ items, status, render }: { items: T[]; status: (item: T) => boolean; render: (item: T) => React.ReactNode }) {
-  const [query, setQuery] = useState("");
-  const [group, setGroup] = useState("");
-  const [selected, setSelected] = useState(items[0]?.id || "");
-  const groups = [...new Set(items.map((item) => item.group))];
-  const matches = items.filter((item) => (!group || item.group === group) && `${item.label} ${item.group} ${item.id}`.toLowerCase().includes(query.trim().toLowerCase()));
-  const active = matches.find(({ id }) => id === selected) || matches[0];
-  return <div className="ma-admin-catalog">
-    <aside className="ma-admin-list">
-      <label className="ma-admin-search"><Search size={16} /><input aria-label="Find a task" placeholder="Find a task" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
-      <label className="ma-admin-category"><span>Group</span><select value={group} onChange={(event) => setGroup(event.target.value)}><option value="">All groups</option>{groups.map((item) => <option key={item}>{item}</option>)}</select></label>
-      <div className="ma-admin-task-list">{matches.map((item) => <button type="button" key={item.id} onClick={() => setSelected(item.id)} className={active?.id === item.id ? "active" : ""} aria-current={active?.id === item.id ? "true" : undefined}>
-        <span>{item.label}<small>{item.group}</small></span>{status(item) && <span className="ma-admin-dot" aria-label="Customized" />}
-      </button>)}{!matches.length && <p>No matching tasks.</p>}</div>
-    </aside>
-    {active && render(active)}
+function TabRow({ label, items, selected, onSelect }: { label: string; items: { id: string; label: string }[]; selected: string; onSelect: (id: string) => void }) {
+  return <nav className="ma-admin-task-tabs" aria-label={label}>{items.map(({ id, label }) => <button key={id} type="button"
+    className={selected === id ? "active" : ""} aria-current={selected === id ? "page" : undefined} onClick={() => onSelect(id)}>{label}</button>)}</nav>;
+}
+
+type Catalog = Configuration["catalog"];
+type SetDraft = React.Dispatch<React.SetStateAction<Settings>>;
+
+function effectiveModels(entry: ModelEntry, settings: ModelSettings) {
+  const order = settings.preferred ? [settings.preferred, ...entry.providerOrder.filter((provider) => provider !== settings.preferred)] : entry.providerOrder;
+  const available = order.filter((provider) => entry.available.includes(provider));
+  return (entry.parallel || entry.id === "sector_expertise" && !settings.preferred ? available : available.slice(0, 1))
+    .map((provider) => ({ provider, name: settings[provider] || entry.defaults[provider] || "" }));
+}
+
+function ModelInUse({ entry, published, draft, inactive }: { entry: ModelEntry; published: ModelSettings; draft?: ModelSettings; inactive?: boolean }) {
+  const models = inactive ? [] : effectiveModels(entry, published);
+  const pending = draft && effectiveModels(entry, draft);
+  const changed = !inactive && pending && JSON.stringify(models) !== JSON.stringify(pending);
+  return <div className="ma-admin-route">
+    <h4>{entry.label}</h4>
+    {models.length ? <ul>{models.map(({ provider, name }) => <li key={provider}><span>{providerNames[provider]}</span><code>{name}</code></li>)}</ul>
+      : <p>{inactive ? "Inactive in the current app." : "No available model for this account."}</p>}
+    {!inactive && published.preferred && !entry.available.includes(published.preferred) && <small>{providerNames[published.preferred]} is the preferred provider and has no available connection for this task.</small>}
+    {modelNotes[entry.id] && <small>{modelNotes[entry.id]}</small>}
+    {changed && pending.length > 0 && <small className="ma-admin-pending">After publishing {pending.map(({ name }) => name).join(" · ")}</small>}
   </div>;
 }
 
-function PromptEditor({ entry, value, onChange }: { entry: PromptEntry; value: string; onChange: (value: string) => void }) {
-  const [sample, setSample] = useState(false);
-  const preview = value.replace(/\[\[([a-zA-Z][a-zA-Z0-9]*)\]\]/g, (_match, name: string) => `[Sample ${name.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase()}]`);
-  return <section className="ma-admin-card">
-    <div className="ma-admin-editor-header"><div><small>{entry.group}</small><h2>{entry.label}</h2></div>
-      <button type="button" className="secondary" onClick={() => onChange(entry.template)} disabled={value === entry.template}><RotateCcw size={15} /> Reset</button>
+function TaskEditor({ task, catalog, published, draft, setDraft, requestUnlock }: { task: WorkTask; catalog: Catalog; published: Settings; draft: Settings; setDraft: SetDraft; requestUnlock: (cause: unknown) => void }) {
+  const prompts = task.prompts.flatMap((id) => catalog.prompts.find((entry) => entry.id === id) || []);
+  const models = (task.models || []).flatMap((id) => catalog.models.find((entry) => entry.id === id) || []);
+  const [promptId, setPromptId] = useState(prompts[0]?.id || "");
+  const prompt = prompts.find(({ id }) => id === promptId) || prompts[0];
+  const [modelId, setModelId] = useState(models[0]?.id || "");
+  const model = models.find(({ id }) => id === modelId) || models[0];
+  const rules = catalog.behaviors.filter(({ id }) => task.rules?.includes(id));
+  return <div className="ma-admin-workflow">
+    <header className="ma-admin-task-intro"><h2>{task.label}</h2><p>{task.purpose}</p></header>
+    {models.length > 0 && <section className="ma-admin-card ma-admin-active">
+      <div className="ma-admin-editor-header"><h3>Model in use</h3><small>{accessLabels[catalog.accessMode] || "Account routing"}</small></div>
+      <div className="ma-admin-routes">{models.map((entry) => <ModelInUse key={entry.id} entry={entry} published={published.models?.[entry.id] || {}} draft={draft.models?.[entry.id] || {}} inactive={task.inactive} />)}</div>
+      {model && <details className="ma-admin-disclosure">
+        <summary>Change models and generation settings</summary>
+        {models.length > 1 && <TabRow label="Model routes" items={models} selected={model.id} onSelect={setModelId} />}
+        <ModelEditor key={model.id} entry={model} value={draft.models?.[model.id] || {}} onChange={(value) => setDraft((current) => ({
+          ...current, models: changed(current.models, model.id, Object.keys(value).length ? value : undefined),
+        }))} />
+      </details>}
+    </section>}
+    {task.creative && <CreativePreview creative={task.creative} settings={draft} requestUnlock={requestUnlock} />}
+    {prompt && <section className="ma-admin-card">
+      <div className="ma-admin-editor-header"><div><h3>{models.length ? "Prompts" : "Interview text"}</h3>
+        {models.length > 0 && <p>The system prompt defines the model’s role and behavior. Task prompts give it the brief and project inputs.</p>}</div></div>
+      <TabRow label="Prompt tabs" items={prompts.map((entry) => ({ id: entry.id, label: promptTabLabel(entry) }))} selected={prompt.id} onSelect={setPromptId} />
+      <PromptEditor key={prompt.id} entry={prompt} value={draft.prompts?.[prompt.id] ?? prompt.template} settings={draft} requestUnlock={requestUnlock} onChange={(value) => setDraft((current) => ({
+        ...current, prompts: changed(current.prompts, prompt.id, value === prompt.template ? undefined : value),
+      }))} />
+    </section>}
+    {rules.length > 0 && <RuleSettings entries={rules} draft={draft} setDraft={setDraft} />}
+  </div>;
+}
+
+const systemLabels: Record<string, string> = {
+  "assistant.replySystem": "System prompt", "assistant.editSystem": "System prompt", "assistant.setupSystem": "System prompt",
+  "shared.operator": "Shared system prompt", "studio.identityPrinciples": "Shared brand principles",
+  "studio.composeFoundation": "System prompt", "studio.composeBible": "System prompt", "studio.composeGuidelines": "System prompt",
+  "studio.composeCube": "System prompt", "studio.composeRevision": "System prompt",
+  "campaign.deliverySystem": "System prompt", "campaign.newsletterSystem": "System prompt",
+  "campaign.invitationSystem": "Draft system prompt", "campaign.invitationEditSystem": "Revision system prompt",
+  "media.campaignArtwork": "Image brief", "studio.artwork": "Visual study brief", "studio.logoConcept": "Logo brief",
+};
+function promptTabLabel(entry: PromptEntry) { return systemLabels[entry.id] || entry.label; }
+
+function PromptEditor({ entry, value, settings, requestUnlock, onChange }: {
+  entry: PromptEntry; value: string; settings: Settings; requestUnlock: (cause: unknown) => void; onChange: (value: string) => void;
+}) {
+  const label = promptTabLabel(entry);
+  const isQuestion = entry.id.startsWith("studio.question.");
+  return <div className="ma-admin-prompt-body">
+    <div className="ma-admin-editor-header"><h4>{label}</h4>
+      <button type="button" className="secondary" onClick={() => onChange(entry.template)} disabled={value === entry.template}><RotateCcw size={15} /> Reset to default</button>
     </div>
-    <label className="ma-admin-field">Instruction<textarea rows={18} maxLength={24000} spellCheck={false} value={value} onChange={(event) => onChange(event.target.value)} /></label>
-    {!!entry.variables.length && <div className="ma-admin-variables"><p>Keep these placeholders in the instruction.</p><div>{entry.variables.map((name) => <code key={name}>{`[[${name}]]`}</code>)}</div></div>}
-    <button type="button" className="secondary" onClick={() => setSample((value) => !value)} aria-expanded={sample}>{sample ? "Hide preview" : "Preview with sample inputs"}</button>
-    {sample && <pre className="ma-admin-preview">{preview}</pre>}
+    <label className="ma-admin-field">{isQuestion ? "Question shown to the creator" : "Editable text"}
+      <textarea rows={isQuestion ? 3 : Math.min(18, Math.max(8, value.split("\n").length + 2))} maxLength={24000} spellCheck={false} value={value} onChange={(event) => onChange(event.target.value)} />
+    </label>
+    {!!entry.variables.length && <details className="ma-admin-variables"><summary>Inputs the app fills in</summary>
+      <p>Keep these placeholders while editing so Market Agent can fill them in.</p>
+      <dl>{entry.variables.map((name) => <div key={name}><dt><code>{`[[${name}]]`}</code></dt><dd>{creativeInputs[name] || name.replace(/([a-z])([A-Z])/g, "$1 $2")}</dd></div>)}</dl>
+    </details>}
+    {entry.assembled && <SystemPromptPreview id={entry.id} settings={settings} requestUnlock={requestUnlock} />}
+  </div>;
+}
+
+function SystemPromptPreview({ id, settings, requestUnlock }: { id: string; settings: Settings; requestUnlock: (cause: unknown) => void }) {
+  const [text, setText] = useState("");
+  const [previewSettings, setPreviewSettings] = useState<Settings>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  async function assemble() {
+    setBusy(true);
+    setError("");
+    try {
+      const result = await adminFetch<{ input: string }>({ action: "preview-system", id, prompts: settings.prompts, behavior: settings.behavior });
+      setText(result.input);
+      setPreviewSettings(settings);
+    } catch (cause) {
+      if ((cause as { status?: number }).status === 423) requestUnlock(cause);
+      else setError(cause instanceof Error ? cause.message : "The system prompt could not be assembled.");
+    } finally { setBusy(false); }
+  }
+  return <div className="ma-admin-prompt-body">
+    <div className="ma-admin-actions"><button className="secondary" type="button" disabled={busy} onClick={() => void assemble()}>
+      {busy ? "Assembling…" : text ? "Refresh full system prompt" : "Show full system prompt"}
+    </button>{text && <button className="secondary" type="button" onClick={() => setText("")}>Hide</button>}</div>
+    {error && <p className="ma-admin-error" role="alert">{error}</p>}
+    {text && <>
+      {previewSettings !== settings && <p>Refresh the preview to include your latest edits.</p>}
+      <pre className="ma-admin-preview">{text}</pre>
+    </>}
+  </div>;
+}
+
+type SamplePrompt = { input: string; fallback?: Record<"openai" | "google", { input: string; instructions?: string }> };
+
+function CreativePreview({ creative, settings, requestUnlock }: { creative: NonNullable<WorkTask["creative"]>; settings: Settings; requestUnlock: (cause: unknown) => void }) {
+  const [kind, setKind] = useState<CreativePreviewKind>(creative.samples[0].id);
+  const [preview, setPreview] = useState<{ kind: CreativePreviewKind; prompts: Settings["prompts"]; output: SamplePrompt }>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  async function assemble() {
+    setBusy(true);
+    setError("");
+    try {
+      const output = await adminFetch<SamplePrompt>({ action: "preview-creative", kind, prompts: settings.prompts });
+      setPreview({ kind, prompts: settings.prompts, output });
+    } catch (cause) {
+      if ((cause as { status?: number }).status === 423) requestUnlock(cause);
+      else setError(cause instanceof Error ? cause.message : "The sample could not be assembled.");
+    } finally { setBusy(false); }
+  }
+  const output = preview?.kind === kind && preview.output;
+  return <section className="ma-admin-card">
+    <h3>How the prompt is built</h3>
+    <ol className="ma-admin-process">{creative.steps.map((step) => <li key={step}>{step}</li>)}</ol>
+    {creative.samples.length > 1 && <TabRow label="Creative examples" items={creative.samples} selected={kind} onSelect={(id) => setKind(id as CreativePreviewKind)} />}
+    <div className="ma-admin-actions"><button className="secondary" type="button" disabled={busy} onClick={() => void assemble()}>{busy ? "Assembling…" : output ? "Refresh sample prompt" : "Show assembled sample prompt"}</button>
+      <small>Uses sample brand data and your current edits. No generation charges.</small></div>
+    {error && <p className="ma-admin-error" role="alert">{error}</p>}
+    {output && <>
+      {preview.prompts !== settings.prompts && <p>Refresh the preview to include your latest edits.</p>}
+      <pre className="ma-admin-preview">{output.input}</pre>
+      {output.fallback && <details className="ma-admin-disclosure"><summary>Show SVG fallback instructions</summary>
+        <h4>OpenAI system instruction</h4><pre className="ma-admin-preview">{output.fallback.openai.instructions}</pre>
+        <h4>Gemini combined prompt</h4><pre className="ma-admin-preview">{output.fallback.google.input}</pre>
+      </details>}
+    </>}
+  </section>;
+}
+
+function RuleSettings({ entries, draft, setDraft }: { entries: BehaviorEntry[]; draft: Settings; setDraft: SetDraft }) {
+  const update = (entry: BehaviorEntry, value: boolean | number) => setDraft((current) => ({
+    ...current, behavior: changed(current.behavior, entry.id, value === entry.default ? undefined : value),
+  }));
+  return <section className="ma-admin-card ma-admin-behavior"><h3>Automatic rules</h3>
+    {entries.map((entry) => <label key={entry.id}><span>{entry.label}</span>
+      {typeof entry.default === "number" ? <input type="number" min={entry.min} max={entry.max} step={1} value={Number(draft.behavior?.[entry.id] ?? entry.default)}
+        onChange={(event) => update(entry, event.target.value ? event.target.valueAsNumber : entry.default)} />
+        : <input type="checkbox" checked={Boolean(draft.behavior?.[entry.id] ?? entry.default)} onChange={(event) => update(entry, event.target.checked)} />}
+    </label>)}
   </section>;
 }
 
@@ -221,35 +383,49 @@ function ModelEditor({ entry, value, onChange }: { entry: ModelEntry; value: Mod
     else updated[key] = next;
     onChange(updated);
   }
-  return <section className="ma-admin-card ma-admin-model">
-    <div className="ma-admin-editor-header"><div><small>{entry.group}</small><h2>{entry.label}</h2></div>
+  return <div className="ma-admin-model">
+    <div className="ma-admin-editor-header"><h4>{entry.label}</h4>
       <button type="button" className="secondary" onClick={() => onChange({})} disabled={!Object.keys(value).length}><RotateCcw size={15} /> Reset</button>
     </div>
     {entry.parallel ? <p>Each connected reviewer runs independently.</p> : providers.length > 1 && <label className="ma-admin-field">Preferred provider<select value={value.preferred || ""} onChange={(event) => change("preferred", (event.target.value || undefined) as Provider | undefined)}>
-      <option value="">Use the default routing</option>{providers.map((provider) => <option value={provider} key={provider}>{providerNames[provider]}</option>)}
+      <option value="">Choose automatically</option>{providers.map((provider) => <option value={provider} key={provider}>{providerNames[provider]}</option>)}
     </select></label>}
     {providers.map((provider) => <label className="ma-admin-field" key={provider}>{providerNames[provider]} model
       <input spellCheck={false} maxLength={100} placeholder={entry.defaults[provider]} value={value[provider] || ""} onChange={(event) => change(provider, event.target.value.trim())} />
-      <small>Default {entry.defaults[provider]}</small>
+      <small>{entry.available.includes(provider) ? "Available on your account" : "Unavailable on your account"} · Built-in model {entry.defaults[provider]}</small>
     </label>)}
     {!entry.media && <label className="ma-admin-field">Maximum output tokens<input type="number" min={256} max={24000} step={1} placeholder="Use the task default" value={value.maxTokens ?? ""} onChange={(event) => change("maxTokens", event.target.value ? event.target.valueAsNumber : undefined)} /></label>}
     {entry.reasoning && <label className="ma-admin-field">Claude reasoning effort<select value={value.effort || ""} onChange={(event) => change("effort", (event.target.value || undefined) as ModelSettings["effort"])}>
       <option value="">Use the task default</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option>
     </select></label>}
-  </section>;
+  </div>;
 }
 
-function MethodEditor({ methods, busy, onSave }: { methods: BrandMethod[]; busy: boolean; onSave: (value: BrandMethod) => Promise<void> }) {
+function MethodEditor({ methods, busy, edits, setEdits, catalog, published, onEditPrompt, onSave }: {
+  methods: BrandMethod[]; busy: boolean; edits: Record<string, BrandMethod>; setEdits: React.Dispatch<React.SetStateAction<Record<string, BrandMethod>>>;
+  catalog: Catalog; published: Settings; onEditPrompt: () => void; onSave: (value: BrandMethod) => Promise<void>;
+}) {
   const [selected, setSelected] = useState(methods[0]?.section || "");
-  const [edits, setEdits] = useState<Record<string, BrandMethod>>({});
   const saved = methods.find((item) => item.section === selected);
   const method = (saved && edits[selected]?.version === saved.version && edits[selected]) || saved;
   if (!method) return null;
-  return <section className="ma-admin-card ma-admin-model">
-    <h2>Brand chapter guidance</h2>
-    <label className="ma-admin-field">Chapter<select value={selected} onChange={(event) => setSelected(event.target.value)}>{sections.map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}</select></label>
-    {([["instructions", "Guidance", 2500], ["good", "Strong example", 1600], ["bad", "Example to avoid", 1600], ["reject", "Rejection criteria", 1200]] as const).map(([key, label, maxLength]) =>
-      <label className="ma-admin-field" key={key}>{label}<textarea rows={4} maxLength={maxLength} value={method[key]} onChange={(event) => setEdits((current) => ({ ...current, [selected]: { ...method, [key]: event.target.value } }))} /></label>)}
-    <div className="ma-admin-actions"><button type="button" onClick={() => void onSave(method)} disabled={busy || method === saved || !method.instructions.trim()}>Publish chapter guidance</button><small>{method.version ? "Chapter version " + method.version : "Built-in guidance"}</small></div>
-  </section>;
+  const heading = sections.find(({ id }) => id === selected);
+  const bible = catalog.models.find(({ id }) => id === "brand.bible");
+  return <div className="ma-admin-sections ma-admin-workflow">
+    <header className="ma-admin-task-intro"><h2>Brand chapter guidance</h2><p>Choose a chapter to set what it must cover, give the model an example, or tell it what to reject. The Brand Bible writer reads this guidance alongside its system prompt.</p></header>
+    <div className="ma-admin-chapter-tabs">{["Foundation", "Identity", "Strategy", "Practice"].map((group) => <div key={group}>
+      <small>{group}</small>
+      <TabRow label={group + " chapters"} items={sections.filter((item) => item.group === group).map(({ id, title }) => ({ id, label: title }))} selected={selected} onSelect={setSelected} />
+    </div>)}</div>
+    <section className="ma-admin-card ma-admin-model">
+      <div className="ma-admin-editor-header"><div><h3>{heading?.title}</h3><small>{method.version ? "Chapter version " + method.version : "Built-in guidance"}</small></div>
+        <button type="button" className="secondary" onClick={onEditPrompt}>Open Brand Bible system prompt</button></div>
+      {bible && <ModelInUse entry={bible} published={published.models?.[bible.id] || {}} />}
+      {([["instructions", "What this chapter should do", 2500], ["good", "Example to follow", 1600], ["bad", "Example to avoid", 1600], ["reject", "Reject a draft if…", 1200]] as const).map(([key, label, maxLength]) =>
+        <label className="ma-admin-field" key={key}>{label}<textarea rows={3} maxLength={maxLength} value={method[key]} onChange={(event) => setEdits((current) => ({ ...current, [selected]: { ...method, [key]: event.target.value } }))} /></label>)}
+      <div className="ma-admin-actions"><button type="button" onClick={() => void onSave(method)} disabled={busy || method === saved || !method.instructions.trim()}>Publish this chapter</button>
+        {method !== saved && <button type="button" className="secondary" onClick={() => setEdits((current) => changed(current, selected))}>Discard chapter edit</button>}
+      </div>
+    </section>
+  </div>;
 }

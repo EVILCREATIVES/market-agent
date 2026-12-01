@@ -1,6 +1,6 @@
 import { getPool } from "./db.mjs";
-import { behaviorDefaults, modelFor, modelTasks } from "./ai-model-catalog.mjs";
-import { promptCatalog, promptVariables } from "./ai-prompts.mjs";
+import { behaviorDefaults, connectedProviders, modelFor, modelTasks } from "./ai-model-catalog.mjs";
+import { canAssembleSystemPrompt, promptCatalog, promptVariables } from "./ai-prompts.mjs";
 
 export const settingsError = (statusCode, message) => Object.assign(new Error(message), { statusCode });
 
@@ -18,14 +18,28 @@ export async function withAiSettings(env = process.env) {
   return { ...env, MARKET_AGENT_AI_SETTINGS: settings };
 }
 
-export function describeAiSettings(env) {
+export function describeAiSettings(env, accountEnv = {}, brandEnv = accountEnv) {
   const defaultsEnv = { ...env, MARKET_AGENT_AI_SETTINGS: {} };
   return {
-    prompts: Object.entries(promptCatalog).map(([id, { group, label, template }]) => ({ id, group, label, template, variables: promptVariables(template) })),
-    models: Object.entries(modelTasks).map(([id, { group, label, models, media, parallel }]) => ({
-      id, group, label, media, parallel, reasoning: id.startsWith("brand.") && id !== "brand.research",
-      defaults: Object.fromEntries(Object.keys(models).map((provider) => [provider, modelFor(defaultsEnv, id, provider)])),
-    })),
+    prompts: Object.entries(promptCatalog).map(([id, { group, label, template }]) => ({ id, group, label, template, variables: promptVariables(template), assembled: canAssembleSystemPrompt(id) })),
+    accessMode: accountEnv.MARKET_AGENT_ACCESS_MODE || "expired",
+    models: Object.entries(modelTasks).map(([id, { group, label, models, media, parallel }]) => {
+      const isBrandBuilder = group === "Brand Builder" || id === "brand.research";
+      const access = isBrandBuilder ? brandEnv : accountEnv;
+      const providerOrder = Object.keys(models);
+      const needsPrivateMedia = group === "Media";
+      const mediaEnabled = access.MARKET_AGENT_MEDIA_BILLING_OWNER === "user" && access.MARKET_AGENT_TEXT_ONLY !== "true";
+      const hasCore = Boolean(access.OPENAI_API_KEY || access.GOOGLE_GENERATIVE_AI_API_KEY);
+      // The setup guide uses the platform setup key. The standard run requires a core connection.
+      const available = id === "assistant.setup" ? access.STARTER_OPENAI_API_KEY ? ["openai"] : []
+        : (needsPrivateMedia && !mediaEnabled) || (id === "agent.run" && !hasCore) ? []
+          : connectedProviders(access, id, providerOrder);
+      return {
+        id, group, label, media, parallel, available, providerOrder,
+        reasoning: isBrandBuilder && id !== "brand.research",
+        defaults: Object.fromEntries(providerOrder.map((provider) => [provider, modelFor(defaultsEnv, id, provider)])),
+      };
+    }),
     behaviors: Object.entries(behaviorDefaults).map(([id, behavior]) => ({ id, ...behavior })),
   };
 }

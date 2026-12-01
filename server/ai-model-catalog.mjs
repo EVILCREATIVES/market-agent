@@ -72,7 +72,11 @@ export function preferredOrder(env, task, fallback = Object.keys(modelTasks[task
 }
 
 export function providerFor(env, task, fallback) {
-  return preferredOrder(env, task, fallback).find((provider) => env[credentialKeys[provider]]);
+  return connectedProviders(env, task, fallback)[0];
+}
+
+export function connectedProviders(env, task, fallback) {
+  return preferredOrder(env, task, fallback).filter((provider) => env[credentialKeys[provider]]);
 }
 
 export function tokenLimit(env, task, fallback) {
