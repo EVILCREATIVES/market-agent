@@ -6,7 +6,7 @@ import { getPool } from "./db.mjs";
 import { describeAiSettings, normalizeAiSettings, readAiSettings, saveAiSettings, settingsError } from "./ai-settings.mjs";
 import { ensureBuilderTables, readMethods, saveMethod } from "./brand-builder.mjs";
 import { previewCreativePrompt } from "./admin-prompt-preview.mjs";
-import { createModelVerifier, verifyModelChanges } from "./model-verification.mjs";
+import { createModelVerifier, listProviderModels, verifyModelChanges } from "./model-verification.mjs";
 import { loadUserApiEnv } from "./user-api-credentials.mjs";
 
 const derive = promisify(scrypt);
@@ -74,8 +74,13 @@ async function recordUnlockAttempt(database, userId) {
 }
 
 async function history(database) {
-  const { rows } = await database.query("SELECT revision, updated_at FROM market_agent_ai_config_versions ORDER BY revision DESC LIMIT 20");
-  return rows.map(({ revision, updated_at }) => ({ revision: Number(revision), publishedAt: new Date(updated_at).toISOString() }));
+  const { rows } = await database.query("SELECT revision, updated_at, settings FROM market_agent_ai_config_versions ORDER BY revision DESC LIMIT 20");
+  const count = (value) => Object.keys(value || {}).length;
+  return rows.map(({ revision, updated_at, settings }) => ({
+    revision: Number(revision), publishedAt: new Date(updated_at).toISOString(),
+    // How far this revision departs from the built-in defaults.
+    custom: { prompts: count(settings?.prompts), models: count(settings?.models), rules: count(settings?.behavior) },
+  }));
 }
 
 export async function adminRequest(req, body, env = process.env) {
@@ -107,6 +112,7 @@ export async function adminRequest(req, body, env = process.env) {
   if (body?.action === "verify-model") {
     return { body: await createModelVerifier(account.userId, env)(body) };
   }
+  if (body?.action === "list-models") return { body: { models: await listProviderModels(account.userId, env) } };
   if (body?.action === "preview-system") {
     if (typeof body.id !== "string" || !canAssembleSystemPrompt(body.id)) throw settingsError(400, "Choose a system prompt.");
     const settings = normalizeAiSettings({ prompts: body.prompts, behavior: body.behavior });

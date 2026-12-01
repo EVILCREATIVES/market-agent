@@ -16,8 +16,10 @@ import { publicationLogos } from "./brand-publication-logo.mjs";
 import { PHOTOGRAPHY_INDEX } from "./brand-study-artwork.mjs";
 import "./build-your-brand.css";
 
-const views = ["Studio", "Brand Bible", "Visual guidelines", "Semantic Cube", "Memory"] as const;
+const SOURCES = "Sources & assets";
+const views = ["Studio", "Brand Bible", "Visual guidelines", "Semantic Cube", SOURCES, "Memory"] as const;
 type View = typeof views[number];
+const viewSlug = (view: string) => view.toLowerCase().replace(/[^a-z]+/g, "-");
 const chapters = ["Foundation", "Identity", "Strategy", "Practice"] as const;
 const chapterLabel: Record<typeof chapters[number], string> = { Foundation: "Foundation", Identity: "Identity", Strategy: "Audience & market", Practice: "Practice" };
 const faceOrder: BrandFace[] = ["first-contradiction", "second", "second-contradiction", "first", "both", "neither"];
@@ -56,17 +58,20 @@ function Artwork({ theme, preview, name, image, compose = false }: { theme: Bran
 interface Props {
   workspace: ProductWorkspace;
   onWorkspaceUpdate: (patch: Partial<ProductWorkspace>, revision: number) => void;
-  onOpenBrand: () => void;
+  /** The project's links, files, logos, fonts and colours, shown as the Sources & assets tab. */
+  sources: (openBible: () => void) => ReactNode;
+  /** Continues to campaign strategy once a Brand Bible is approved. */
+  onStrategy: () => void;
   onConnect: () => void;
   notify: (text: string) => void;
 }
 
-export default function BuildYourBrand({ workspace, onWorkspaceUpdate, onOpenBrand, onConnect, notify }: Props) {
+export default function BuildYourBrand({ workspace, onWorkspaceUpdate, sources, onStrategy, onConnect, notify }: Props) {
   const [data, setData] = useState<BrandBuilderData | null>(null);
   const [view, setView] = useState<View>(() => {
     const value = new URLSearchParams(window.location.search).get("brand-view");
     if (value === "vocabulary-cube") return "Semantic Cube";
-    return views.find((item) => item.toLowerCase().replaceAll(" ", "-") === value) || "Studio";
+    return views.find((item) => viewSlug(item) === value) || "Studio";
   });
   const [answer, setAnswer] = useState("");
   const answerField = useRef<HTMLTextAreaElement>(null);
@@ -153,7 +158,7 @@ export default function BuildYourBrand({ workspace, onWorkspaceUpdate, onOpenBra
   const draftReady = Boolean(system && data?.draft.dirty);
   const canApprove = draftReady && showDraft && Boolean(foundation);
   const image = artwork?.cover ? urlFor(artwork.cover) : workspace.sourceMedia.find((item) => item.kind === "image" && item.recommendation === "reuse" && !/logo|icon|favicon/i.test(`${item.name} ${item.role}`) && /^https?:\/\//i.test(item.url))?.url;
-  const availableViews = views.filter((item) => item === "Studio" || (system || approved));
+  const availableViews = views.filter((item) => item === "Studio" || item === SOURCES || (system || approved));
   const currentView = availableViews.includes(view) ? view : "Studio";
   const isPublication = currentView === "Brand Bible" || currentView === "Visual guidelines";
   const hasPublication = Boolean(readingSystem);
@@ -178,7 +183,7 @@ export default function BuildYourBrand({ workspace, onWorkspaceUpdate, onOpenBra
   function selectView(next: View) {
     setView(next);
     const params = new URLSearchParams(window.location.search);
-    params.set("brand-view", next.toLowerCase().replaceAll(" ", "-"));
+    params.set("brand-view", viewSlug(next));
     window.history.replaceState(null, "", `${window.location.pathname}?${params}`);
   }
 
@@ -263,18 +268,20 @@ export default function BuildYourBrand({ workspace, onWorkspaceUpdate, onOpenBra
   }
 
   return <div className="byb">
-    <header className="byb-header"><div><h1>Build Your Brand</h1><p>{workspace.name}</p></div>
-      {approved && <span className="byb-status"><Check size={14} /> Approved version {approved.version}</span>}
+    <header className="byb-header"><div><h1>Brand</h1><p>{workspace.name}</p></div>
+      {approved && <div className="byb-actions"><span className="byb-status"><Check size={14} /> Approved version {approved.version}</span>
+        <button className="byb-primary" onClick={onStrategy}>Plan the campaign strategy <ArrowRight size={15} /></button></div>}
     </header>
-    {availableViews.length > 1 && <nav className="byb-tabs" aria-label="Build Your Brand">
+    {availableViews.length > 1 && <nav className="byb-tabs" aria-label="Brand">
       {availableViews.map((item) =>
         <button key={item} type="button" aria-current={item === currentView ? "page" : undefined} onClick={() => selectView(item)}>{item}</button>)}
     </nav>}
-    {error && <div className="byb-alert" role="alert"><CircleAlert size={17} /><span>{error}</span>
+    <div hidden={currentView !== SOURCES}>{sources(() => selectView(system || approved ? "Brand Bible" : "Studio"))}</div>
+    {currentView !== SOURCES && error && <div className="byb-alert" role="alert"><CircleAlert size={17} /><span>{error}</span>
       {connectionNeeded ? <button className="byb-outline" onClick={onConnect}>Open Integrations</button> :
         <button className="byb-outline" disabled={Boolean(busy)} onClick={() => void reload()}>Reload saved work</button>}</div>}
     {busy && <p className="byb-progress" role="status"><LoaderCircle className="spin" size={17} />{busy}</p>}
-    {!data && !error && <p className="byb-progress" role="status"><LoaderCircle className="spin" size={17} /> Opening your studio…</p>}
+    {currentView !== SOURCES && !data && !error && <p className="byb-progress" role="status"><LoaderCircle className="spin" size={17} /> Opening your studio…</p>}
     {data && <div aria-busy={Boolean(busy)}>
       {!guiding && system?.review?.length && (currentView === "Studio" || (currentView === "Brand Bible" && showDraft)) ? <details className="byb-creative-review" open={currentView === "Studio" || undefined}>
         <summary>Creative review</summary>
@@ -288,7 +295,7 @@ export default function BuildYourBrand({ workspace, onWorkspaceUpdate, onOpenBra
           <form onSubmit={(event) => void submitAnswer(event)}>
             {questionNumber > 0 && <p className="byb-question-count">Question {questionNumber} of {questions.length}</p>}
             <h2><label htmlFor="byb-answer">{guide.question}</label></h2>
-            <p id="byb-answer-hint">A sentence or two is enough.</p>
+            <p id="byb-answer-hint">A sentence or two is enough. Starting from an idea is fine: your creative director turns the answers into a Brand Bible, visual guidelines and a first campaign direction.</p>
             <textarea id="byb-answer" ref={answerField} aria-describedby="byb-answer-hint" value={answer} rows={3}
               maxLength={1600} onChange={(event) => setAnswer(event.target.value)} disabled={Boolean(busy)} />
             <div className="byb-actions">
@@ -363,7 +370,7 @@ export default function BuildYourBrand({ workspace, onWorkspaceUpdate, onOpenBra
             </details>
           </div>}
           {currentView === "Brand Bible" && <BibleReader system={readingSystem} workspace={workspace} belief={readingFoundation?.belief} sources={readingSources || []} image={image} logo={logo} version={readingVersion} onGuidelines={() => selectView("Visual guidelines")} />}
-          {currentView === "Visual guidelines" && <BrandVisualGuide system={readingSystem} workspace={workspace} onBrand={onOpenBrand}
+          {currentView === "Visual guidelines" && <BrandVisualGuide system={readingSystem} workspace={workspace} onBrand={() => selectView(SOURCES)}
             artwork={artwork || undefined} urlFor={urlFor} generated={generated} generating={Boolean(busy)} artworkStatus={artworkStatus} onGenerate={createArtwork}
             onAdoptLogo={async (index, jobId) => {
               if (await command("adopt-logo", { version: readingVersion, index, jobId }, data.revision, "Saving primary logo…")) notify("Primary logo saved in Brand.");

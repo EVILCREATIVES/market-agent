@@ -9,7 +9,8 @@ It starts empty on purpose. There are no fictional prospects, campaigns, replies
 - Private email/password accounts with isolated workspaces for every user
 - Cross-device Brand and generated-work persistence in Postgres
 - Project creation and switching with isolated context, work history, and schedules
-- Automatic Brand onboarding from PDF, PowerPoint, Word, text, images, video frames, Google Slides, Figma previews, and website links
+- One Brand section that takes a project from an idea to an approved Brand Bible, visual guidelines and Semantic Cube, then on to campaign strategy
+- Automatic source reading from PDF, PowerPoint, Word, text, images, video frames, Google Slides, Figma previews, and website links
 - Editable visual identity with logo, colors, typography, imagery style, and brand guidance
 - Live web research through OpenAI's hosted web-search tool
 - Independent OpenAI, Gemini, and Claude analysis with a final balanced synthesis

@@ -80,3 +80,19 @@ test("publishing checks each activated override and blocks when one fails", asyn
   }), { statusCode: 422, message: "Could not publish candidate for Project conversation. The account cannot access the model." });
   assert.deepEqual(checked, [{ task: "assistant.reply", provider: "openai", model: "candidate" }]);
 });
+
+test("the admin model list covers connected providers and survives a failed lookup", async () => {
+  const { listProviderModels } = await import("../server/model-verification.mjs");
+  const calls = [];
+  const models = await listProviderModels("owner", {}, {
+    loadAccess: async () => ({ MARKET_AGENT_ACCESS_MODE: "byok", OPENAI_API_KEY: "openai-key", GOOGLE_GENERATIVE_AI_API_KEY: "google-key" }),
+    request: async (url, options) => {
+      calls.push({ url: String(url), headers: options.headers });
+      if (String(url).includes("openai")) return Response.json({ data: [{ id: "gpt-image-2.5-sunburst" }, { id: "gpt-6.1-terra" }, { id: "gpt-6.1-terra" }] });
+      return new Response("unavailable", { status: 503 });
+    },
+  });
+  assert.deepEqual(models, { openai: ["gpt-6.1-terra", "gpt-image-2.5-sunburst"], google: [], anthropic: [] });
+  assert.equal(calls.length, 2);
+  assert.doesNotMatch(JSON.stringify(models), /key/);
+});

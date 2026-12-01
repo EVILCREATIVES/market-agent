@@ -124,14 +124,41 @@ test("Nano Banana 2.1 can return native PNG and OpenAI requests PNG", async (t) 
     return Response.json({ data: [{ b64_json: png }] });
   });
   const job = { prompt: "A quiet study of a ceramic mug", aspect_ratio: "3:2", resolution: "1K" };
-  const gemini = await createImage(job, { GOOGLE_GENERATIVE_AI_API_KEY: "mock-gemini", OPENAI_API_KEY: "mock-openai" });
-  await createImage(job, { OPENAI_API_KEY: "mock-openai" });
+  const gemini = await createImage(job, { GOOGLE_GENERATIVE_AI_API_KEY: "mock-gemini" });
+  await createImage({ ...job, resolution: "2K" }, { GOOGLE_GENERATIVE_AI_API_KEY: "mock-gemini", OPENAI_API_KEY: "mock-openai" });
   assert.equal(requests[0].url, "https://generativelanguage.googleapis.com/v1beta/interactions");
   assert.equal(requests[0].payload.model, "gemini-nano-banana-2.1");
   assert.deepEqual(requests[0].payload.response_format, { type: "image", aspect_ratio: "3:2", image_size: "1K" });
   assert.deepEqual(gemini.steps[0].content[0], { type: "image", mime_type: "image/png", data: png });
   assert.equal(requests[1].url, "https://api.openai.com/v1/images/generations");
   assert.equal(requests[1].payload.output_format, "png");
+  // With both providers connected, the best-ranked image model leads at final-asset quality.
+  assert.equal(requests[1].payload.model, "gpt-image-2.5-sunburst");
+  assert.equal(requests[1].payload.quality, "high");
+  assert.equal(requests[1].payload.size, "2304x1536");
+});
+
+test("media output settings are validated and actual cost follows reported usage", async () => {
+  const { normalizeAiSettings } = await import("../server/ai-settings.mjs");
+  const { mediaSetting } = await import("../server/ai-model-catalog.mjs");
+  const { calculateActualCost, imageSize } = await import("../server/media.mjs");
+  const settings = normalizeAiSettings({ models: { "media.image": { quality: "max", resolution: "4K" }, "media.video": { durationSeconds: 15, resolution: "720p" } } });
+  const env = { MARKET_AGENT_AI_SETTINGS: settings };
+  assert.equal(mediaSetting(env, "media.image", "quality"), "max");
+  assert.equal(mediaSetting({}, "media.image", "quality"), "high");
+  assert.equal(mediaSetting(env, "media.video", "durationSeconds"), 15);
+  assert.throws(() => normalizeAiSettings({ models: { "media.video": { durationSeconds: 40 } } }), /Video generation/);
+  assert.throws(() => normalizeAiSettings({ models: { "media.image": { quality: "ultra" } } }), /Image generation/);
+  assert.equal(imageSize("4:5"), "1024x1536");
+  assert.equal(imageSize("9:16", "4K"), "2160x3840");
+  for (const size of ["2K", "4K"].flatMap((resolution) => ["1:1", "4:5", "2:3", "9:16", "3:2", "16:9"].map((aspect) => imageSize(aspect, resolution)))) {
+    const [width, height] = size.split("x").map(Number);
+    assert.ok(width % 16 === 0 && height % 16 === 0 && width <= 3840 && height <= 3840 && width * height <= 8_294_400, size);
+  }
+  assert.equal(calculateActualCost("image", { input_tokens: 200, output_tokens: 6000, input_tokens_details: { text_tokens: 200, image_tokens: 0 } }, 20), 19);
+  assert.equal(calculateActualCost("image", { total_input_tokens: 300, output_tokens_by_modality: [{ modality: "IMAGE", tokens: 1680 }] }, 7), 6);
+  assert.equal(calculateActualCost("video", { output_tokens_by_modality: [{ modality: "video", tokens: 8688 * 8 }] }, 96), 84);
+  assert.equal(calculateActualCost("image", {}, 7), 7);
 });
 
 test("the six faces require a single connected network of words and signs", () => {

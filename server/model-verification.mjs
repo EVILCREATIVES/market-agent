@@ -1,4 +1,4 @@
-import { isBrandModelTask, modelAccessKey, modelTasks, normalizeModelId } from "./ai-model-catalog.mjs";
+import { credentialKeys, isBrandModelTask, modelAccessKey, modelTasks, normalizeModelId } from "./ai-model-catalog.mjs";
 import { settingsError } from "./ai-settings.mjs";
 import { loadUserApiEnv } from "./user-api-credentials.mjs";
 
@@ -88,4 +88,28 @@ export async function verifyModelChanges(current, next, verify) {
       throw settingsError(error.statusCode || 502, `Could not publish ${choice.model} for ${modelTasks[choice.task].label}. ${error.statusCode ? error.message : "The model check could not finish. Try again."}`);
     }
   }));
+}
+
+const listings = {
+  openai: { url: "https://api.openai.com/v1/models", read: (data) => (data?.data || []).map(({ id }) => id) },
+  google: { url: "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000", read: (data) => (data?.models || []).map(({ name }) => name) },
+  anthropic: { url: "https://api.anthropic.com/v1/models?limit=1000", read: (data) => (data?.data || []).map(({ id }) => id) },
+};
+
+// Lists the model IDs each connected provider offers this account, so the owner can pick from real
+// options. A provider that is not connected or does not answer returns an empty list.
+export async function listProviderModels(userId, env, { loadAccess = loadUserApiEnv, request = fetch } = {}) {
+  const regular = await loadAccess(userId, env);
+  const brand = regular.MARKET_AGENT_ACCESS_MODE === "byok" ? regular : await loadAccess(userId, env, { brandBuilder: true });
+  const entries = await Promise.all(Object.entries(listings).map(async ([provider, { url, read }]) => {
+    const key = regular[credentialKeys[provider]] || brand[credentialKeys[provider]];
+    if (!key) return [provider, []];
+    try {
+      const response = await request(url, { headers: providers[provider].headers(key), redirect: "error", signal: AbortSignal.timeout(8000), cache: "no-store" });
+      if (!response.ok) return [provider, []];
+      const ids = read(await response.json()).map((id) => normalizeModelId(provider, id)).filter(Boolean);
+      return [provider, [...new Set(ids)].sort().slice(0, 400)];
+    } catch { return [provider, []]; }
+  }));
+  return Object.fromEntries(entries);
 }

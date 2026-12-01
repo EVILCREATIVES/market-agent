@@ -1,5 +1,5 @@
 import { useEffect, useId, useState, type FormEvent } from "react";
-import { ArrowLeft, Check, CircleAlert, History, LoaderCircle, LockKeyhole, RotateCcw, ShieldCheck } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, CircleAlert, History, LoaderCircle, LockKeyhole, RotateCcw, ShieldCheck, Zap } from "lucide-react";
 import { apiFetch } from "./auth";
 import BrandLogo from "./BrandLogo";
 import sections from "./operational/brand-builder-sections.json";
@@ -8,19 +8,22 @@ import { adminWorkflows, creativeInputs, type CreativePreviewKind, type WorkTask
 import "./admin.css";
 
 type Provider = "openai" | "google" | "anthropic";
-type ModelSettings = Partial<Record<Provider, string>> & { preferred?: Provider; maxTokens?: number; effort?: "low" | "medium" | "high" };
+type ModelSettings = Partial<Record<Provider, string>> & { preferred?: Provider; maxTokens?: number; effort?: "low" | "medium" | "high"; quality?: string; resolution?: string; durationSeconds?: number };
+type MediaControl = { label: string; default: string | number; options?: string[]; min?: number; max?: number };
+type MediaControlKey = "quality" | "resolution" | "durationSeconds";
+type OfferedModels = Partial<Record<Provider, string[]>>;
 type Settings = { prompts?: Record<string, string>; models?: Record<string, ModelSettings>; behavior?: Record<string, boolean | number> };
 type PromptEntry = { id: string; group: string; label: string; template: string; variables: string[]; assembled: boolean };
-type ModelEntry = { id: string; group: string; label: string; defaults: Partial<Record<Provider, string>>; providerOrder: Provider[]; available: Provider[]; media: boolean; parallel: boolean; reasoning: boolean };
+type ModelEntry = { id: string; group: string; label: string; defaults: Partial<Record<Provider, string>>; providerOrder: Provider[]; available: Provider[]; media: boolean; parallel: boolean; reasoning: boolean; controls?: Partial<Record<MediaControlKey, MediaControl>> };
 type BehaviorEntry = { id: string; group: string; label: string; default: boolean | number; min?: number; max?: number };
-type Revision = { revision: number; publishedAt: string };
+type Revision = { revision: number; publishedAt: string; custom?: { prompts: number; models: number; rules: number } };
 type Configuration = {
   revision: number; settings: Settings; history: Revision[]; methods: BrandMethod[];
   catalog: { prompts: PromptEntry[]; models: ModelEntry[]; behaviors: BehaviorEntry[]; accessMode: string };
 };
-const tabs = [
-  ...adminWorkflows.slice(0, 2), { id: "sections", label: "Brand Sections" }, ...adminWorkflows.slice(2), { id: "history", label: "History" },
-];
+const tabs = [{ id: "models", label: "Models" }, ...adminWorkflows, { id: "history", label: "History" }];
+// Fast, lower-cost tiers. The overview flags them so a quality-critical route is never on one by accident.
+const fastTier = /flash|flare|lite|mini|luna|haiku/i;
 const modelNotes: Record<string, string> = {
   "assistant.setup": "Used for setup help when an analysis connection is missing.",
   "assistant.utility": "Starts simple edits. The main workspace edit route handles a failed attempt.",
@@ -48,12 +51,18 @@ export default function AdminPage() {
   const [draft, setDraft] = useState<Settings>({});
   const [tab, setTab] = useState(() => {
     const requested = new URLSearchParams(window.location.search).get("workflow");
-    return tabs.some(({ id }) => id === requested) ? requested! : "assistant";
+    if (requested === "sections") return "brand-builder";
+    return tabs.some(({ id }) => id === requested) ? requested! : "models";
   });
-  const [taskId, setTaskId] = useState(() => new URLSearchParams(window.location.search).get("task") || "");
+  const [taskId, setTaskId] = useState(() => {
+    const params = new URLSearchParams(window.location.search);
+    return params.get("workflow") === "sections" ? "chapters" : params.get("task") || "";
+  });
+  const [offered, setOffered] = useState<OfferedModels>({});
   const [methodEdits, setMethodEdits] = useState<Record<string, BrandMethod>>({});
   const workflow = adminWorkflows.find(({ id }) => id === tab);
-  const task = workflow?.tasks.find(({ id }) => id === taskId) || workflow?.tasks[0];
+  const tasks = workflow?.tasks.filter(({ inactive }) => !inactive) || [];
+  const task = tasks.find(({ id }) => id === taskId) || tasks[0];
   const [loading, setLoading] = useState(true);
   const [locked, setLocked] = useState(false);
   const [password, setPassword] = useState("");
@@ -93,6 +102,15 @@ export default function AdminPage() {
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, []);
+
+  const unlocked = Boolean(config) && !locked;
+  useEffect(() => {
+    if (!unlocked) return;
+    let active = true;
+    // The provider listings only feed suggestions, so a failed lookup leaves the fields as free text.
+    void adminFetch<{ models: OfferedModels }>({ action: "list-models" }).then(({ models }) => { if (active) setOffered(models); }).catch(() => undefined);
+    return () => { active = false; };
+  }, [unlocked]);
 
   useEffect(() => {
     if (!dirty && !hasChapterEdits) return;
@@ -158,7 +176,7 @@ export default function AdminPage() {
       </form>
       : !config ? <section className="ma-admin-lock"><ShieldCheck size={22} /><h1>Admin</h1><p role="alert">{error}</p><a href="/">Back to workspace</a></section>
       : <div className="ma-admin-main">
-        <div className="ma-admin-title"><div><h1>AI Admin</h1><p>Open a workflow to see which model runs and edit what it’s told to do.</p></div>
+        <div className="ma-admin-title"><div><h1>AI Admin</h1><p>Models shows every route at a glance. Open a workflow to edit what each step is told to do.</p></div>
           <div className="ma-admin-actions">
             <button type="button" className="secondary" onClick={() => void perform(async () => { await adminFetch({ action: "lock" }); setLocked(true); })} disabled={busy}><LockKeyhole size={15} /> Lock</button>
             <button type="button" onClick={() => void publish()} disabled={!dirty || busy}>{busy ? "Working…" : "Publish changes"}</button>
@@ -168,11 +186,12 @@ export default function AdminPage() {
         <div className="ma-admin-state"><span>{dirty ? "Unpublished workflow changes" : config.revision ? "Published revision " + config.revision : "Built-in configuration is active"}</span>{dirty && <button className="secondary" type="button" disabled={busy} onClick={() => setDraft(config.settings)}>Discard workflow edits</button>}</div>
         {error && <p className="ma-admin-error" role="alert"><CircleAlert size={17} /> {error}</p>}
         {message && <p className="ma-admin-success" role="status"><Check size={17} /> {message}</p>}
+        {tab === "models" && <ModelsOverview catalog={config.catalog} published={config.settings} draft={draft} setDraft={setDraft} offered={offered} onOpen={selectWorkflow} />}
         {workflow && task && <>
-          <TabRow label={workflow.label + " tasks"} items={workflow.tasks} selected={task.id} onSelect={(id) => selectWorkflow(workflow.id, id)} />
-          <TaskEditor key={task.id} task={task} catalog={config.catalog} published={config.settings} draft={draft} setDraft={setDraft} requestUnlock={showError} />
+          <TabRow label={workflow.label + " tasks"} items={tasks} selected={task.id} onSelect={(id) => selectWorkflow(workflow.id, id)} />
+          {!task.view && <TaskEditor key={task.id} task={task} catalog={config.catalog} published={config.settings} draft={draft} setDraft={setDraft} requestUnlock={showError} offered={offered} />}
         </>}
-        {tab === "sections" && <MethodEditor methods={config.methods} busy={busy} edits={methodEdits} setEdits={setMethodEdits}
+        {task?.view === "chapters" && <MethodEditor methods={config.methods} busy={busy} edits={methodEdits} setEdits={setMethodEdits}
           published={config.settings} catalog={config.catalog}
           onEditPrompt={() => selectWorkflow("brand-builder", "bible")}
           onSave={(method) => perform(async () => {
@@ -183,9 +202,10 @@ export default function AdminPage() {
           })} />}
         {tab === "history" && <section className="ma-admin-card ma-admin-history">
           <h2><History size={20} /> Configuration history</h2>
-          <p>Restoring a revision republishes its prompts, routing, and automatic rules.</p>
-          {[...config.history, { revision: 0, publishedAt: "" }].map(({ revision, publishedAt }) => <div key={revision}>
-            <span><strong>{revision ? `Revision ${revision}` : "Built-in defaults"}</strong>{publishedAt && <small>{new Date(publishedAt).toLocaleString()}</small>}</span>
+          <p>Restoring a revision republishes its prompts, routing, and automatic rules. Chapter guidance keeps its own version per chapter.</p>
+          {([...config.history, { revision: 0, publishedAt: "" }] as Revision[]).map(({ revision, publishedAt, custom }) => <div key={revision}>
+            <span><strong>{revision ? `Revision ${revision}` : "Built-in defaults"}</strong>{publishedAt && <small>{new Date(publishedAt).toLocaleString()}</small>}
+              {custom && <small>{[[custom.prompts, "edited prompt"], [custom.models, "custom model route"], [custom.rules, "changed rule"]].filter(([count]) => count).map(([count, label]) => `${count} ${label}${count === 1 ? "" : "s"}`).join(" · ") || "Same as the built-in defaults"}</small>}</span>
             {revision === config.revision ? <small>Current</small> : restore === revision
               ? <div className="ma-admin-actions"><button type="button" onClick={() => void restoreRevision(revision)} disabled={busy || dirty}>Confirm restore</button><button type="button" className="secondary" onClick={() => setRestore(undefined)}>Cancel</button></div>
               : <button type="button" className="secondary" onClick={() => setRestore(revision)} disabled={busy || dirty}>Restore</button>}
@@ -231,7 +251,7 @@ function ModelInUse({ entry, published, draft, inactive }: { entry: ModelEntry; 
   </div>;
 }
 
-function TaskEditor({ task, catalog, published, draft, setDraft, requestUnlock }: { task: WorkTask; catalog: Catalog; published: Settings; draft: Settings; setDraft: SetDraft; requestUnlock: (cause: unknown) => void }) {
+function TaskEditor({ task, catalog, published, draft, setDraft, requestUnlock, offered }: { task: WorkTask; catalog: Catalog; published: Settings; draft: Settings; setDraft: SetDraft; requestUnlock: (cause: unknown) => void; offered: OfferedModels }) {
   const prompts = task.prompts.flatMap((id) => catalog.prompts.find((entry) => entry.id === id) || []);
   const models = (task.models || []).flatMap((id) => catalog.models.find((entry) => entry.id === id) || []);
   const [promptId, setPromptId] = useState(prompts[0]?.id || "");
@@ -244,10 +264,10 @@ function TaskEditor({ task, catalog, published, draft, setDraft, requestUnlock }
     {models.length > 0 && <section className="ma-admin-card ma-admin-active">
       <div className="ma-admin-editor-header"><h3>Model in use</h3><small>{accessLabels[catalog.accessMode] || "Account routing"}</small></div>
       <div className="ma-admin-routes">{models.map((entry) => <ModelInUse key={entry.id} entry={entry} published={published.models?.[entry.id] || {}} draft={draft.models?.[entry.id] || {}} inactive={task.inactive} />)}</div>
-      {model && <details className="ma-admin-disclosure">
+      {model && <details className="ma-admin-disclosure" open={models.some(({ media }) => media) || undefined}>
         <summary>Change models and generation settings</summary>
         {models.length > 1 && <TabRow label="Model routes" items={models} selected={model.id} onSelect={setModelId} />}
-        <ModelEditor key={model.id} entry={model} value={draft.models?.[model.id] || {}} requestUnlock={requestUnlock} onChange={(value) => setDraft((current) => ({
+        <ModelEditor key={model.id} entry={model} value={draft.models?.[model.id] || {}} requestUnlock={requestUnlock} offered={offered} onChange={(value) => setDraft((current) => ({
           ...current, models: changed(current.models, model.id, Object.keys(value).length ? value : undefined),
         }))} />
       </details>}
@@ -362,6 +382,86 @@ function CreativePreview({ creative, settings, requestUnlock }: { creative: NonN
   </section>;
 }
 
+function ModelsOverview({ catalog, published, draft, setDraft, offered, onOpen }: {
+  catalog: Catalog; published: Settings; draft: Settings; setDraft: SetDraft; offered: OfferedModels; onOpen: (workflow: string, task?: string) => void;
+}) {
+  const [provider, setProvider] = useState<Provider>("openai");
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const listId = useId();
+  const current = (entry: ModelEntry, name: Provider) => draft.models?.[entry.id]?.[name] || entry.defaults[name] || "";
+  const inUse = [...new Set(catalog.models.map((entry) => current(entry, provider)).filter(Boolean))].sort();
+  const source = inUse.includes(from) ? from : inUse[0] || "";
+  const affected = catalog.models.filter((entry) => current(entry, provider) === source);
+  const groups = adminWorkflows.map((workflow) => {
+    const seen = new Set<string>();
+    const rows = workflow.tasks.filter(({ inactive }) => !inactive).flatMap((task) => (task.models || []).flatMap((id) => {
+      const entry = catalog.models.find((model) => model.id === id);
+      if (!entry || seen.has(id)) return [];
+      seen.add(id);
+      return [{ entry, task }];
+    }));
+    return { workflow, rows };
+  }).filter(({ rows }) => rows.length);
+
+  function replaceAll() {
+    const next = to.trim();
+    if (!next || !source) return;
+    setDraft((settings) => {
+      const models = { ...settings.models };
+      for (const entry of affected) {
+        const route = { ...models[entry.id] };
+        if (next === entry.defaults[provider]) delete route[provider];
+        else route[provider] = next;
+        if (Object.keys(route).length) models[entry.id] = route;
+        else delete models[entry.id];
+      }
+      return { ...settings, models };
+    });
+    setFrom(next);
+    setTo("");
+  }
+
+  return <div className="ma-admin-workflow">
+    <header className="ma-admin-task-intro"><h2>Models in use</h2><p>Every step of the app and the model that runs it for your account. Changes here stay in your draft until you publish.</p></header>
+    <section className="ma-admin-card">
+      <h3>Replace a model everywhere</h3>
+      <div className="ma-admin-bulk">
+        <label className="ma-admin-field">Provider<select value={provider} onChange={(event) => { setProvider(event.target.value as Provider); setFrom(""); }}>
+          {(Object.keys(providerNames) as Provider[]).map((name) => <option key={name} value={name}>{providerNames[name]}</option>)}
+        </select></label>
+        <label className="ma-admin-field">Currently using<select value={source} onChange={(event) => setFrom(event.target.value)}>
+          {inUse.map((id) => <option key={id} value={id}>{id}</option>)}
+        </select></label>
+        <label className="ma-admin-field">Replace with<input spellCheck={false} autoCapitalize="none" autoComplete="off" maxLength={207} list={offered[provider]?.length ? listId : undefined}
+          placeholder="API model ID" value={to} onChange={(event) => setTo(event.target.value)} /></label>
+        {!!offered[provider]?.length && <datalist id={listId}>{offered[provider]!.map((id) => <option key={id} value={id} />)}</datalist>}
+        <button type="button" disabled={!to.trim() || !source || to.trim() === source} onClick={replaceAll}>Apply to {affected.length} route{affected.length === 1 ? "" : "s"}</button>
+      </div>
+      <small>Publishing checks the new ID against your connection before it goes live.</small>
+    </section>
+    {groups.map(({ workflow, rows }) => <section className="ma-admin-card" key={workflow.id}>
+      <h3>{workflow.label}</h3>
+      <div className="ma-admin-overview">{rows.map(({ entry, task }) => {
+        const before = effectiveModels(entry, published.models?.[entry.id] || {});
+        const active = effectiveModels(entry, draft.models?.[entry.id] || {});
+        const pending = JSON.stringify(before) !== JSON.stringify(active) || JSON.stringify(published.models?.[entry.id] || {}) !== JSON.stringify(draft.models?.[entry.id] || {});
+        const settings = draft.models?.[entry.id] || {};
+        const output = (Object.entries(entry.controls || {}) as [MediaControlKey, MediaControl][]).map(([key, control]) => String(settings[key] ?? control.default) + (key === "durationSeconds" ? " s" : ""));
+        return <div key={entry.id} className="ma-admin-overview-row">
+          <div><strong>{entry.label}</strong><small>{task.label}</small></div>
+          <div>{active.length ? active.map(({ provider: name, name: id }) => <span key={name} className="ma-admin-model-chip"><span>{providerNames[name]}</span><code>{id}</code>
+            {fastTier.test(id) && <em title="A fast, lower-cost tier"><Zap size={11} /> Fast tier</em>}</span>)
+            : <small>No connected provider for this route</small>}
+            {output.length > 0 && <small>{output.join(" · ")}</small>}
+            {pending && <small className="ma-admin-pending">Unpublished change</small>}</div>
+          <button type="button" className="secondary" onClick={() => onOpen(workflow.id, task.id)}>Edit <ArrowRight size={14} /></button>
+        </div>;
+      })}</div>
+    </section>)}
+  </div>;
+}
+
 function RuleSettings({ entries, draft, setDraft }: { entries: BehaviorEntry[]; draft: Settings; setDraft: SetDraft }) {
   const update = (entry: BehaviorEntry, value: boolean | number) => setDraft((current) => ({
     ...current, behavior: changed(current.behavior, entry.id, value === entry.default ? undefined : value),
@@ -375,8 +475,8 @@ function RuleSettings({ entries, draft, setDraft }: { entries: BehaviorEntry[]; 
   </section>;
 }
 
-function ModelEditor({ entry, value, onChange, requestUnlock }: {
-  entry: ModelEntry; value: ModelSettings; onChange: (value: ModelSettings) => void; requestUnlock: (cause: unknown) => void;
+function ModelEditor({ entry, value, onChange, requestUnlock, offered }: {
+  entry: ModelEntry; value: ModelSettings; onChange: (value: ModelSettings) => void; requestUnlock: (cause: unknown) => void; offered: OfferedModels;
 }) {
   const providers = Object.keys(entry.defaults) as Provider[];
   function change<K extends keyof ModelSettings>(key: K, next: ModelSettings[K]) {
@@ -392,8 +492,16 @@ function ModelEditor({ entry, value, onChange, requestUnlock }: {
     {entry.parallel ? <p>Each connected reviewer runs independently.</p> : providers.length > 1 && <label className="ma-admin-field">Preferred provider<select value={value.preferred || ""} onChange={(event) => change("preferred", (event.target.value || undefined) as Provider | undefined)}>
       <option value="">Choose automatically</option>{providers.map((provider) => <option value={provider} key={provider}>{providerNames[provider]}</option>)}
     </select></label>}
-    <p>Enter the API model ID from the provider. You can verify it here, and publishing checks each changed ID before activating it.</p>
-    {providers.map((provider) => <ModelIdField key={provider} entry={entry} provider={provider} value={value[provider] || ""}
+    <p>Pick a model your connection offers or enter its API model ID. You can verify it here, and publishing checks each changed ID before activating it.</p>
+    {(Object.entries(entry.controls || {}) as [MediaControlKey, MediaControl][]).map(([key, control]) => <label className="ma-admin-field" key={key}>{control.label}
+      {control.options ? <select value={String(value[key] ?? "")} onChange={(event) => change(key, event.target.value || undefined)}>
+        <option value="">Default · {control.default}</option>{control.options.map((option) => <option key={option} value={option}>{option}</option>)}
+      </select> : <input type="number" min={control.min} max={control.max} step={1} placeholder={`Default · ${control.default}`} value={value[key] ?? ""}
+        onChange={(event) => change(key, event.target.value ? event.target.valueAsNumber : undefined)} />}
+      <small>{key === "quality" ? "Higher settings cost more and take longer. The estimate shown to users follows this choice."
+        : key === "resolution" ? "Larger output costs more. The estimate shown to users follows this choice." : "Between " + control.min + " and " + control.max + " seconds. Cost rises with each second."}</small>
+    </label>)}
+    {providers.map((provider) => <ModelIdField key={provider} entry={entry} provider={provider} value={value[provider] || ""} offered={offered[provider] || []}
       requestUnlock={requestUnlock} onChange={(model) => change(provider, model.trim())} />)}
     {!entry.media && <label className="ma-admin-field">Maximum output tokens<input type="number" min={256} max={24000} step={1} placeholder="Use the task default" value={value.maxTokens ?? ""} onChange={(event) => change("maxTokens", event.target.value ? event.target.valueAsNumber : undefined)} /></label>}
     {entry.reasoning && <label className="ma-admin-field">Claude reasoning effort<select value={value.effort || ""} onChange={(event) => change("effort", (event.target.value || undefined) as ModelSettings["effort"])}>
@@ -402,8 +510,8 @@ function ModelEditor({ entry, value, onChange, requestUnlock }: {
   </div>;
 }
 
-function ModelIdField({ entry, provider, value, onChange, requestUnlock }: {
-  entry: ModelEntry; provider: Provider; value: string; onChange: (model: string) => void; requestUnlock: (cause: unknown) => void;
+function ModelIdField({ entry, provider, value, onChange, requestUnlock, offered }: {
+  entry: ModelEntry; provider: Provider; value: string; onChange: (model: string) => void; requestUnlock: (cause: unknown) => void; offered: string[];
 }) {
   const labelId = useId();
   const [checking, setChecking] = useState(false);
@@ -427,8 +535,9 @@ function ModelIdField({ entry, provider, value, onChange, requestUnlock }: {
   return <div className="ma-admin-model-id">
     <label htmlFor={labelId}>{providerNames[provider]} model ID</label>
     <div>
-      <input id={labelId} spellCheck={false} autoCapitalize="none" autoComplete="off" maxLength={207} placeholder={entry.defaults[provider]}
+      <input id={labelId} spellCheck={false} autoCapitalize="none" autoComplete="off" maxLength={207} placeholder={entry.defaults[provider]} list={offered.length ? labelId + "-offered" : undefined}
         value={value} onChange={(event) => { setResult(undefined); onChange(event.target.value); }} aria-describedby={labelId + "-connection"} />
+      {offered.length > 0 && <datalist id={labelId + "-offered"}>{offered.map((id) => <option key={id} value={id} />)}</datalist>}
       <button type="button" className="secondary" disabled={!value || checking || !connected} onClick={() => void verify()}>
         {checking ? "Verifying…" : "Verify model"}
       </button>

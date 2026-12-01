@@ -75,7 +75,7 @@ import BuildYourBrand from "./operational/BuildYourBrand";
 import SectorExpertiseWorkspace from "./operational/SectorExpertiseWorkspace";
 import type { AgentAction, AgentRun, AgentSchedule, AnalyticsReport, ApiCredentialStatus, ApiProvider, AppState, AssetProposal, BillingStatus, BrandLogoVariant, ConnectionStatus, ContactImport, DeliveryJob, GeographyReport, GrowthObjective, GrowthReport, HealthState, MediaBudgetSummary, MediaJob, NewsletterDashboard, NewsletterDraft, NewsletterSubscriber, PrimaryConversion, ProductSource, ProductWorkspace, ProjectAsset, ProjectChatMessage, ProspectConversionCampaign, RunAssetReference, RunStatus, SectorPosition, SocialAnalyticsReport, SourceMediaAsset, TikTokPublishingOptions, YouTubePublishingOptions } from "./operational/types";
 
-type Page = "agent" | "brain" | "build-brand" | "sector" | "issues" | "research" | "campaigns" | "calendar" | "content" | "analytics" | "integrations";
+type Page = "agent" | "brain" | "sector" | "issues" | "research" | "campaigns" | "calendar" | "content" | "analytics" | "integrations";
 type CampaignIntensity = "careful" | "assertive" | "aggressive";
 type ConnectionProvider = "google-analytics" | "google-gmail" | "mailchimp" | "shopify" | "linkedin" | "instagram" | "tiktok" | "youtube" | "x" | "discord" | "reddit";
 type ServiceLogoProvider = ConnectionProvider | "neon" | "google" | "anthropic";
@@ -138,9 +138,8 @@ function SourceServiceIcon({ url, compact = false }: { url: string; compact?: bo
 
 const nav = [
   { id: "brain" as const, label: "Brand", icon: BrainCircuit },
-  { id: "build-brand" as const, label: "Build Your Brand", icon: WandSparkles },
   { id: "sector" as const, label: "Sector expertise", icon: Globe2 },
-  { id: "research" as const, label: "Ideas", icon: Sparkles },
+  { id: "research" as const, label: "Campaign strategy", icon: Sparkles },
   { id: "campaigns" as const, label: "Campaigns", icon: Rocket },
   { id: "calendar" as const, label: "Calendar", icon: CalendarDays },
   { id: "content" as const, label: "Content library", icon: Library },
@@ -535,7 +534,7 @@ export default function OperationalApp({ userId, userEmail, onSignOut }: { userI
     setProjectMenuOpen(false);
     setSelectedRunId(null);
     setPage("brain");
-    notify("New project created. Add its product facts to begin.");
+    notify("New project created. Start with the idea in Brand.");
   };
 
   const switchProject = (projectId: string) => {
@@ -546,6 +545,13 @@ export default function OperationalApp({ userId, userEmail, onSignOut }: { userI
   };
 
   const navigate = (next: Page) => { setPage(next); setMobileOpen(false); setSelectedRunId(null); };
+  // Opens the Brand section on a given tab: studio, brand-bible, visual-guidelines, semantic-cube, sources-assets or memory.
+  const openBrand = (view: string) => {
+    const params = new URLSearchParams(window.location.search);
+    params.set("brand-view", view);
+    window.history.replaceState(null, "", `${window.location.pathname}?${params}`);
+    navigate("brain");
+  };
   const rememberAccessChoice = (choice: "trial" | "byok" | "managed") => {
     window.localStorage.setItem(`market-agent-access-choice:${userId}`, choice);
     setAccessChoiceOpen(false);
@@ -608,23 +614,14 @@ export default function OperationalApp({ userId, userEmail, onSignOut }: { userI
         <header className="op-topbar"><button className="op-mobile-menu" onClick={() => setMobileOpen(true)}><Menu size={20} /></button><div className="op-product-state"><span className={completeness >= 60 ? "good" : ""}>{completeness}%</span><div><strong>Brand</strong><small>{completeness >= 60 ? "Ready for grounded work" : "Needs brand context"}</small></div></div><div className="op-topbar__right"><span className={`op-status ${runtimeReady ? "op-status--ready" : ""}`}><i />{runtimeReady ? accessMode === "trial" ? "Demo active" : "Live agent" : "Choose access"}</span><span className="op-cloud-state"><Cloud size={14} />{cloudSaving ? "Saving…" : cloudError ? "Save issue" : "Saved"}</span>{adminAccess && <a className="op-user-button op-admin-link" href="/admin"><ShieldCheck size={15} /> Admin</a>}<button className="op-user-button" title={userEmail} onClick={() => void onSignOut()}><LogOut size={15} /> Sign out</button></div></header>
 
         <div className="op-page">
+          {!selectedRunId && ["agent", "brain", "research"].includes(page) && <JourneyBar workspace={activeProject} hasStrategy={projectRuns.some((run) => Boolean(run.strategyPlan?.territories?.length))} onBrand={openBrand} onStrategy={() => navigate("research")} />}
           {selectedRunId ? <RunDetail run={state.runs.find((run) => run.id === selectedRunId)!} workspace={activeProject} connections={connections} onBack={() => setSelectedRunId(null)} onConnect={() => navigate("integrations")} onStatus={updateRunStatus} onOutput={updateRunOutput} onCampaignUpdate={applyCampaignUpdate} onDelete={deleteRun} notify={notify} /> : <>
             {page === "agent" && <AgentHome workspace={activeProject} runs={projectRuns} health={{ ...health, agentConfigured: runtimeReady }} connections={connections} schedule={activeSchedule} automationReady={automationReady} onSchedule={updateSchedule} onRun={addRun} onIssuesFound={addProactiveIssues} onOpen={setSelectedRunId} onNavigate={navigate} notify={notify} />}
-            {page === "brain" && <>
-              {activeProject.creativeBrand && <section className="byb-approved-banner">
-                <div><strong>Brand Bible · Version {activeProject.creativeBrand.version}</strong><p>{activeProject.creativeBrand.idea}</p></div>
-                <button onClick={() => {
-                  const params = new URLSearchParams(window.location.search);
-                  params.set("brand-view", "brand-bible");
-                  window.history.replaceState(null, "", `${window.location.pathname}?${params}`);
-                  navigate("build-brand");
-                }}>Open Brand Bible <ArrowUpRight size={15} /></button>
-              </section>}
-              <ProductBrain key={activeProject.id} userId={userId} workspace={activeProject} onSave={updateWorkspace} onOpenContentLibrary={() => navigate("content")} notify={notify} />
-            </>}
-            {page === "build-brand" && <BuildYourBrand key={activeProject.id} workspace={activeProject} onWorkspaceUpdate={(patch, revision) => applyBrandVersion(activeProject.id, patch, revision)} onOpenBrand={() => navigate("brain")} onConnect={() => navigate("integrations")} notify={notify} />}
+            {page === "brain" && <BuildYourBrand key={activeProject.id} workspace={activeProject} onWorkspaceUpdate={(patch, revision) => applyBrandVersion(activeProject.id, patch, revision)}
+              onStrategy={() => navigate("research")} onConnect={() => navigate("integrations")} notify={notify}
+              sources={(openBible) => <ProductBrain key={activeProject.id} userId={userId} workspace={activeProject} onSave={updateWorkspace} onOpenContentLibrary={() => navigate("content")} onOpenBible={openBible} notify={notify} />} />}
             {page === "sector" && <SectorExpertiseWorkspace key={activeProject.id} workspace={activeProject} runs={projectRuns} onSave={updateWorkspace} onResearchSaved={applySectorResearch} onDevelop={(position) => { setPositionFocus({ projectId: activeProject.id, position }); navigate("research"); }} notify={notify} />}
-            {page === "issues" && <IssuesCenter workspace={activeProject} onSave={updateWorkspace} onOpenBrand={() => navigate("brain")} notify={notify} />}
+            {page === "issues" && <IssuesCenter workspace={activeProject} onSave={updateWorkspace} onOpenBrand={() => openBrand("sources-assets")} notify={notify} />}
             {page === "research" && <ResearchWorkspace key={activeProject.id} workspace={activeProject} runs={projectRuns.filter((run) => Boolean(run.strategyPlan?.territories?.length) || ["research", "audience"].includes(run.action))} positionFocus={positionFocus?.projectId === activeProject.id ? positionFocus.position : null} onClearFocus={() => setPositionFocus(null)} onRun={addRun} onOpen={setSelectedRunId} notify={notify} />}
             {page === "campaigns" && <CampaignWorkspace workspace={activeProject} runs={campaignRuns} connections={connections} onSaveWorkspace={updateWorkspace} onOpen={setSelectedRunId} onStart={() => navigate("research")} onConnect={() => navigate("integrations")} onGrowth={() => navigate("analytics")} notify={notify} />}
             {page === "calendar" && <CalendarWorkspace workspace={activeProject} runs={campaignRuns} onOpen={setSelectedRunId} onOpenNewsletter={() => { window.sessionStorage.setItem(`market-agent:campaign-section:${activeProject.id}`, "newsletter"); navigate("campaigns"); }} />}
@@ -970,7 +967,7 @@ function AgentHome({ workspace, runs, health, connections, schedule, automationR
   };
 
   return <><div className="op-stack">
-    <section className="op-hero"><div className="op-eyebrow"><WandSparkles size={14} /> {workspace.name || "Active project"}</div><h1>What should Market Agent<br />do for this project?</h1><p>Research the live market, turn project truth into campaigns, and create reviewable channel work. The agent completes the work it can do; publishing still requires connected accounts.</p><div className="op-command"><textarea value={prompt} onChange={(event) => setPrompt(event.target.value)} placeholder={`Give the agent a specific task for ${workspace.name || "this project"}…`} /><div><span className="op-command-options"><label><input type="checkbox" checked={useWeb} onChange={(event) => setUseWeb(event.target.checked)} /> <Globe2 size={14} /> Live web research</label><label title="Several independent analyses are combined into one execution package."><input type="checkbox" checked={balancedPanel} onChange={(event) => setBalancedPanel(event.target.checked)} /> <UsersRound size={14} /> Balanced review</label></span><button disabled={Boolean(running) || !prompt.trim()} onClick={() => requestRun("chat")}>{running === "chat" ? <LoaderCircle className="spin" size={16} /> : <ArrowRight size={16} />} Run task</button></div></div></section>
+    <section className="op-hero"><div className="op-eyebrow"><WandSparkles size={14} /> {workspace.name || "Active project"}</div><h1>What should your creative director<br />do for this project?</h1><p>Bring an idea, a draft or a problem. It proposes directions, pushes weak work further, and produces the brand, strategy and channel work for your review. Publishing still requires connected accounts.</p><div className="op-command"><textarea value={prompt} onChange={(event) => setPrompt(event.target.value)} placeholder={`Give the agent a specific task for ${workspace.name || "this project"}…`} /><div><span className="op-command-options"><label><input type="checkbox" checked={useWeb} onChange={(event) => setUseWeb(event.target.checked)} /> <Globe2 size={14} /> Live web research</label><label title="Several independent analyses are combined into one execution package."><input type="checkbox" checked={balancedPanel} onChange={(event) => setBalancedPanel(event.target.checked)} /> <UsersRound size={14} /> Balanced review</label></span><button disabled={Boolean(running) || !prompt.trim()} onClick={() => requestRun("chat")}>{running === "chat" ? <LoaderCircle className="spin" size={16} /> : <ArrowRight size={16} />} Run task</button></div></div></section>
     <section className={`op-delivery-alert ${connectedChannels.length ? "connected" : ""}`}><span>{connectedChannels.length ? <Check size={18} /> : <Send size={18} />}</span><div><strong>{connectedChannels.length ? `${connectedChannels.join(", ")} ${connectedChannels.length === 1 ? "is" : "are"} connected` : "No delivery channels are connected"}</strong><p>{connectedChannels.length ? "The agent can prepare work for the authorized channels. Publishing still follows campaign approval and each network’s rules." : "The agent can research, select targets, and prepare final messages. It cannot email, message, or publish until an account is authorized."}</p></div><button onClick={() => onNavigate("integrations")}>{connectedChannels.length ? "Manage connections" : "Connection setup"} <ArrowRight size={14} /></button></section>
     {!health.agentConfigured && <section className="op-alert"><CircleAlert size={19} /><div><strong>Connect one core API to start real work.</strong><p>OpenAI or Gemini unlocks reasoning and image creation. Adding all three private APIs gives the strongest strategy review.</p></div><button onClick={() => onNavigate("integrations")}>Connect APIs <ArrowRight size={14} /></button></section>}
     <AssistantRoutine schedule={schedule} automationReady={automationReady} connections={connections} onSchedule={onSchedule} />
@@ -991,7 +988,7 @@ function isCampaignRun(run: AgentRun) {
   return run.action === "campaign" || run.action === "social" || run.action === "chat";
 }
 
-function ProductBrain({ userId, workspace, onSave, onOpenContentLibrary, notify }: { userId: string; workspace: ProductWorkspace; onSave: (workspace: ProductWorkspace) => void; onOpenContentLibrary: () => void; notify: (message: string) => void }) {
+function ProductBrain({ userId, workspace, onSave, onOpenContentLibrary, onOpenBible, notify }: { userId: string; workspace: ProductWorkspace; onSave: (workspace: ProductWorkspace) => void; onOpenContentLibrary: () => void; onOpenBible: () => void; notify: (message: string) => void }) {
   const [form, setForm] = useState<ProductWorkspace>(workspace);
   const [materials, setMaterials] = useState<PreparedMaterial[]>([]);
   const [links, setLinks] = useState<string[]>(() => workspace.sources.map((source) => source.url));
@@ -1350,7 +1347,7 @@ function ProductBrain({ userId, workspace, onSave, onOpenContentLibrary, notify 
   const canApplyAnswers = Boolean(additionalContext.trim()) || unknowns.some((question) => isQuestionHandled(answers, question));
 
   return <div className="op-stack op-brain-onboarding">
-    <div className="op-heading"><div className="op-eyebrow">Brand onboarding</div><h1>Give Market Agent the material.<br />It will build the Brand.</h1><p>The agent extracts the strategy and identity from your sources. You only review and correct what it misunderstood.</p></div>
+    <div className="op-heading"><div className="op-eyebrow">Sources &amp; assets</div><h1>Add what already exists.</h1><p>Websites, decks, logos, fonts and colours. Your creative director reads them and uses them in the Brand Bible and every asset. Starting from just an idea? Skip this and answer the Studio questions.</p></div>
 
     <section className="op-intake-card">
       <div className="op-intake-grid">
@@ -1393,7 +1390,7 @@ function ProductBrain({ userId, workspace, onSave, onOpenContentLibrary, notify 
       </div>
 
       {intakeError && <div className="op-intake-error"><CircleAlert size={16} />{intakeError}</div>}
-      <div className="op-build-row"><div><strong>{hasBrain ? "Update the Brand" : "Build the Brand for me"}</strong><span>The agent extracts segmentation, positioning, manifesto, and visual identity.</span></div><button disabled={building || processing || (!materials.length && !links.length && !linkInput.trim())} onClick={() => void build()}>{building ? <LoaderCircle className="spin" size={17} /> : <Sparkles size={17} />}{building ? "Building…" : hasBrain ? "Update from sources" : "Build it for me"}</button></div>
+      <div className="op-build-row"><div><strong>{hasBrain ? "Read my sources again" : "Read my sources"}</strong><span>{workspace.creativeBrand ? "Updates facts, logos, colours and type. Your approved Brand Bible keeps its strategy." : "Extracts the facts, audience, positioning, voice and visual identity already in your material."}</span></div><button disabled={building || processing || (!materials.length && !links.length && !linkInput.trim())} onClick={() => void build()}>{building ? <LoaderCircle className="spin" size={17} /> : <Sparkles size={17} />}{building ? "Building…" : hasBrain ? "Update from sources" : "Build it for me"}</button></div>
     </section>
 
     {form.sourceWarnings.length > 0 && <section className="op-source-warning"><CircleAlert size={18} /><div><strong>Some connected sources need access</strong>{form.sourceWarnings.map((warning) => <p key={warning}>{warning}</p>)}</div></section>}
@@ -1404,12 +1401,18 @@ function ProductBrain({ userId, workspace, onSave, onOpenContentLibrary, notify 
       <button className="op-review-toggle" onClick={() => setReviewOpen((open) => !open)}><span><strong>Review and correct the Brand</strong><small>Only change what the agent misunderstood or could not find.</small></span><ChevronDown size={18} /></button>
       {reviewOpen && <div className="op-form-card">
         <section className="op-brand-editor">
-          <div className="op-card-head"><div><strong>Brand strategy</strong><small>Segmentation, positioning, manifesto, and voice—extracted from your sources</small></div><BrainCircuit size={19} /></div>
+          <div className="op-card-head"><div><strong>Brand strategy</strong><small>{workspace.creativeBrand ? "Set by your approved Brand Bible" : "Segmentation, positioning, manifesto, and voice—extracted from your sources"}</small></div><BrainCircuit size={19} /></div>
           <div className="op-form-grid">
+            {workspace.creativeBrand ? <div className="op-bible-summary">
+              <p><strong>Brand Bible · Version {workspace.creativeBrand.version}</strong> Audience, positioning, manifesto and voice come from your approved Brand Bible, so every asset reads the same strategy.</p>
+              <dl>{([["Audience", workspace.segmentation], ["Positioning", workspace.positioning], ["Manifesto", workspace.manifesto], ["Voice", workspace.voice]] as const).filter(([, text]) => text).map(([label, text]) => <div key={label}><dt>{label}</dt><dd>{text}</dd></div>)}</dl>
+              <button type="button" className="secondary" onClick={onOpenBible}>Edit in the Brand Bible <ArrowRight size={13} /></button>
+            </div> : <>
             <Field wide label="Brand segmentation" value={form.segmentation} onChange={(value) => change("segmentation", value)} placeholder="Distinct audience segments, needs, behaviors, triggers, and priorities" multiline />
             <Field wide label="Brand positioning" value={form.positioning} onChange={(value) => change("positioning", value)} placeholder="Competitive frame, differentiation, value, reasons to believe, and intended perception" multiline />
             <Field wide label="Brand manifesto" value={form.manifesto} onChange={(value) => change("manifesto", value)} placeholder="The brand's belief, purpose, point of view, and ambition" multiline />
             <Field label="Brand voice" value={form.voice} onChange={(value) => change("voice", value)} placeholder="Tone, language, cadence, and personality" multiline />
+            </>}
             <Field label="Claims and guardrails" value={form.guardrails} onChange={(value) => change("guardrails", value)} placeholder="Approved proof and prohibited claims" multiline />
           </div>
         </section>
@@ -3985,7 +3988,7 @@ function ResearchWorkspace({ workspace, runs, positionFocus, onClearFocus, onRun
     finally { setWorking(false); }
   };
   return <div className="op-stack op-research-workspace">
-    <div className="op-heading op-research-heading"><div><div className="op-eyebrow">Strategic brainstorming</div><h1>Ideas worth testing</h1><p>Develop campaign experiments grounded in {workspace.name || "this project"}’s sector, buyers, and evidence.</p></div><button onClick={() => void refresh()} disabled={working}>{working ? <LoaderCircle className="spin" size={15} /> : <Sparkles size={15} />}{working ? "Building territories…" : positionFocus ? "Draft this experiment" : "Generate new territories"}</button></div>
+    <div className="op-heading op-research-heading"><div><div className="op-eyebrow">Campaign strategy</div><h1>Ideas worth testing</h1><p>Campaign territories and a first experiment for {workspace.name || "this project"}, built from the {workspace.creativeBrand ? "approved Brand Bible" : "saved Brand"} and researched sector evidence.</p></div><button onClick={() => void refresh()} disabled={working}>{working ? <LoaderCircle className="spin" size={15} /> : <Sparkles size={15} />}{working ? "Building territories…" : positionFocus ? "Draft this experiment" : "Generate new territories"}</button></div>
     {positionFocus && <section className="op-sector-overview"><small>FROM SECTOR EXPERTISE</small><p><strong>{positionFocus.title}</strong> · {positionFocus.test}</p><button className="sector-ideas-clear" onClick={onClearFocus} disabled={working}>Clear focus</button></section>}
     {planned.length ? <div className="op-research-runs">{planned.map((run) => <section className="op-research-run" key={run.id}>
       <header><div><small>{new Date(run.createdAt).toLocaleString()}</small><h2>{run.strategyPlan?.summary || run.title}</h2></div><button className="secondary" onClick={() => onOpen(run.id)}>Open experiment <ArrowRight size={13} /></button></header>
@@ -3998,7 +4001,7 @@ function ResearchWorkspace({ workspace, runs, positionFocus, onClearFocus, onRun
         <details className="op-opportunity-evidence"><summary>{territory.evidence.length} supporting {territory.evidence.length === 1 ? "source" : "sources"}</summary>{territory.evidence.map((source, evidenceIndex) => /^https?:\/\//i.test(source.url) ? <a key={`${territory.id}-${source.url}`} href={source.url} target="_blank" rel="noreferrer">{source.title || source.url}<ArrowRight size={11} /></a> : <span key={`${territory.id}-correction-${evidenceIndex}`}>{source.title || "User correction"}</span>)}</details>
       </article>)}</div>
       {run.experimentPlan && <section className="op-idea-experiment"><small>INITIAL TEST</small><strong>{run.experimentPlan.hypothesis}</strong><p>{run.experimentPlan.cohortSize} carefully selected prospects · Outcome: {run.experimentPlan.businessOutcome}</p><button onClick={() => onOpen(run.id)}>Review full experiment <ArrowRight size={13} /></button></section>}
-    </section>)}</div> : !positionFocus && <div className="op-empty"><span><Sparkles size={23} /></span><h2>No strategic territory yet</h2><p>Build sector expertise first. The strategy loop will then research, diverge, challenge weak ideas, and return only experiments that can explain why this audience, why this idea, why now, and what will be learned.</p><button onClick={() => void refresh()} disabled={working}><Sparkles size={15} /> Generate territories</button></div>}
+    </section>)}</div> : !positionFocus && <div className="op-empty"><span><Sparkles size={23} /></span><h2>No campaign strategy yet</h2><p>{workspace.creativeBrand ? "Your Brand Bible is approved, so the strategy can start from it." : "It works best after the Brand Bible is approved, and can start from what is saved."} The assistant researches the sector if that is still missing, proposes distinct territories, challenges the weak ones, and recommends a first experiment.</p><button onClick={() => void refresh()} disabled={working}><Sparkles size={15} /> {working ? "Building the strategy…" : "Create the campaign strategy"}</button></div>}
     {previous.length > 0 && <section className="op-legacy-research"><div className="op-section-head"><div><span>Earlier format</span><h2>Previous records</h2></div><small>{previous.length}</small></div><p>These records predate the sector-expert strategy gate and remain available for reference.</p><div className="op-run-list">{previous.map((run) => <RunRow key={run.id} run={run} onOpen={onOpen} />)}</div></section>}
   </div>;
 }
@@ -5197,7 +5200,29 @@ function isTableRow(value: string) { return value.startsWith("|") && value.endsW
 function isTableSeparator(value: string) { const cells = parseTableRow(value.trim()); return cells.length > 0 && cells.every((cell) => /^:?-{3,}:?$/.test(cell)); }
 function parseTableRow(value: string) { return value.replace(/^\||\|$/g, "").split("|").map((cell) => cell.trim()); }
 
-function EmptyWorkspace({ onStart }: { onStart: () => void }) { return <div className="op-empty op-empty--compact"><span><BrainCircuit size={22} /></span><h2>No work for this project yet.</h2><p>Build the Brand from real sources, then run the agent. Research, campaigns, and content appear only after they are created.</p><button onClick={onStart}>Set up Brand <ArrowRight size={14} /></button></div>; }
+// The path every project follows: an idea becomes a Brand Bible, visual guidelines, then a campaign strategy.
+function JourneyBar({ workspace, hasStrategy, onBrand, onStrategy }: { workspace: ProductWorkspace; hasStrategy: boolean; onBrand: (view: string) => void; onStrategy: () => void }) {
+  const approved = Boolean(workspace.creativeBrand?.version);
+  const started = approved || Boolean(workspace.description?.trim() || workspace.sources.length || workspace.materials.length);
+  const steps = [
+    { label: "Idea", detail: "Tell your creative director what you want to make", done: started, open: () => onBrand("studio") },
+    { label: "Brand Bible", detail: "Mission, manifesto, audience, positioning and voice", done: approved, open: () => onBrand(approved ? "brand-bible" : "studio") },
+    { label: "Visual guidelines", detail: "Logo, colour, type, photography and layout", done: approved, open: () => onBrand(approved ? "visual-guidelines" : "studio") },
+    { label: "Campaign strategy", detail: "Territories and a first experiment", done: hasStrategy, open: onStrategy },
+  ];
+  const next = steps.findIndex(({ done }) => !done);
+  if (next < 0) return null;
+  return <nav className="op-journey" aria-label="From idea to campaign strategy">
+    <ol>{steps.map((step, index) => <li key={step.label} className={step.done ? "done" : index === next ? "next" : ""}>
+      <button type="button" onClick={step.open} aria-current={index === next ? "step" : undefined}>
+        <span>{step.done ? <Check size={13} /> : index + 1}</span><div><strong>{step.label}</strong><small>{step.detail}</small></div>
+      </button>
+    </li>)}</ol>
+    <button type="button" className="op-journey-next" onClick={steps[next].open}>{next === 3 ? "Plan the campaign strategy" : next === 0 ? "Start with the idea" : "Continue the Brand Bible"} <ArrowRight size={14} /></button>
+  </nav>;
+}
+
+function EmptyWorkspace({ onStart }: { onStart: () => void }) { return <div className="op-empty op-empty--compact"><span><BrainCircuit size={22} /></span><h2>No work for this project yet.</h2><p>Start with the idea. Answer a few questions and your creative director drafts the Brand Bible and visual guidelines, then plans the campaign strategy.</p><button onClick={onStart}>Start the Brand <ArrowRight size={14} /></button></div>; }
 
 function projectInitials(name: string) {
   const parts = name.trim().split(/\s+/).filter(Boolean);

@@ -3221,3 +3221,24 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 }
 
 .op-admin-link { text-decoration: none; }
+
+/* Idea → Brand Bible → visual guidelines → campaign strategy */
+.op-journey { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 18px; margin-bottom: 28px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 13px; background: var(--surface); }
+.op-journey ol { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); flex: 1 1 520px; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.op-page .op-journey li button { display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 9px; align-items: center; width: 100%; min-height: 0; padding: 7px 8px; border: 0; border-radius: 9px; color: var(--muted); background: transparent; text-align: left; cursor: pointer; }
+.op-journey li button:hover { background: var(--purple-soft); }
+.op-journey li span { display: grid; place-items: center; width: 26px; height: 26px; border: 1px solid #d8d5cc; border-radius: 50%; font-size: 12px; font-weight: 700; }
+.op-journey li div { display: grid; gap: 2px; min-width: 0; }
+.op-journey li strong { color: var(--ink); font-size: 13px; }
+.op-journey li small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.op-journey li.done span { color: #215d45; border-color: #bfddca; background: var(--green-soft); }
+.op-journey li.next span { color: white; border-color: #694bcd; background: #694bcd; }
+.op-page .op-journey-next { display: inline-flex; align-items: center; gap: 7px; padding: 8px 14px; border: 0; border-radius: 9px; color: white; background: #694bcd; font-weight: 650; cursor: pointer; }
+.op-bible-summary { grid-column: 1 / -1; display: grid; gap: 12px; padding: 14px 16px; border: 1px solid #bfddca; border-radius: 11px; background: #f1faf5; }
+.op-bible-summary dl { display: grid; gap: 10px; margin: 0; }
+.op-bible-summary dt { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.op-bible-summary dd { margin: 3px 0 0; font-size: 13px; line-height: 1.55; white-space: pre-wrap; }
+.op-bible-summary button { justify-self: start; }
+@media (max-width: 760px) {
+  .op-journey ol { grid-template-columns: 1fr 1fr; flex-basis: 100%; }
+}

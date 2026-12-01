@@ -78,7 +78,15 @@
 .ma-admin-behavior label input[type=number] { width: 95px; }
 .ma-admin-behavior label input[type=checkbox] { width: 18px; height: 18px; accent-color: #694bcd; }
 .ma-admin-history h2 { display: flex; align-items: center; gap: 8px; }
+.ma-admin-bulk { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); gap: 12px; align-items: end; }
+.ma-admin-overview { display: grid; }
+.ma-admin-overview-row { display: grid; grid-template-columns: minmax(150px, 1fr) minmax(0, 2fr) auto; gap: 8px 18px; align-items: center; padding: 12px 0; border-top: 1px solid var(--line); font-size: 14px; }
+.ma-admin-overview-row > div { display: grid; gap: 4px; min-width: 0; }
+.ma-admin-model-chip { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 9px; font-size: 13px; }
+.ma-admin-model-chip code { overflow-wrap: anywhere; color: #493084; }
+.ma-admin-model-chip em { display: inline-flex; align-items: center; gap: 3px; padding: 1px 7px; border-radius: 99px; color: #8a570a; background: #fbf0d9; font-size: 11px; font-style: normal; font-weight: 650; }
 @media (max-width: 640px) {
+  .ma-admin-overview-row { grid-template-columns: 1fr; }
   .ma-admin-main { padding-top: 26px; }
   .ma-admin-chapter-tabs > div { grid-template-columns: 1fr; gap: 4px; }
   .ma-admin-chapter-tabs small { padding-top: 3px; }

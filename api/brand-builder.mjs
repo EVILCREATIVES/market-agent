@@ -18,6 +18,6 @@ export default async function handler(req, res) {
     if ((req.method === "GET" || ["draft-guided", "draft-system"].includes(action)) && (error.statusCode || 500) >= 500) {
       console.warn("[brand-builder]", req.method === "GET" ? "read" : action, error.brandIssue || error.code || "unexpected_failure");
     }
-    return res.status(error.statusCode || 500).json({ error: error.statusCode ? error.message : "Build Your Brand could not finish that action. Your current work is saved." });
+    return res.status(error.statusCode || 500).json({ error: error.statusCode ? error.message : "The Brand studio could not finish that action. Your current work is saved." });
   }
 }

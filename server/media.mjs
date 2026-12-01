@@ -1,5 +1,5 @@
 import { instruction } from "./ai-prompts.mjs";
-import { modelFor, providerFor, tokenLimit } from "./ai-model-catalog.mjs";
+import { mediaSetting, modelFor, providerFor, tokenLimit } from "./ai-model-catalog.mjs";
 import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { Readable } from "node:stream";
 import { get, put } from "@vercel/blob";
@@ -8,8 +8,13 @@ import { approvedBrandInstructions } from "./brand-canon.mjs";
 import { getMediaBudgetSummary, getUserMediaBudgetCents, updateUserMediaBudget } from "./media-budget.mjs";
 import { assertSafeSvgMarkup } from "./svg-safety.mjs";
 
-const IMAGE_ESTIMATE_CENTS = 8;
-const VIDEO_ESTIMATE_CENTS = 110;
+// Maximum estimates in cents. Google publishes per-image prices by resolution. OpenAI bills image tokens
+// and publishes no per-image table for these models, so its ceilings are deliberately generous; the
+// recorded actual cost always comes from the provider's reported usage.
+const GOOGLE_IMAGE_CENTS = { "1K": 5, "2K": 7, "4K": 14 };
+const OPENAI_QUALITY_CENTS = { low: 3, medium: 8, high: 20, xhigh: 35, max: 50 };
+const OPENAI_RESOLUTION_FACTOR = { "1K": 1, "2K": 2.5, "4K": 5 };
+const VIDEO_CENTS_PER_SECOND = { "360p": 2.3, "720p": 7, "1080p": 10.4, "4k": 20.9 };
 const VECTOR_ESTIMATE_CENTS = 50;
 
 export async function listMediaJobs(userId, projectId, env = process.env) {
@@ -45,7 +50,7 @@ export async function prepareMediaJob(userId, payload, env = process.env, artwor
   const kind = payload?.kind === "video" ? "video" : payload?.kind === "image" ? "image" : "";
   if (!kind) throw httpError(400, "Choose image or video.");
   const vector = artwork?.format === "svg";
-  if (artwork && !env.OPENAI_API_KEY && !env.GOOGLE_GENERATIVE_AI_API_KEY) throw httpError(403, "Connect your own image-generation API first.");
+  if (artwork && !env.OPENAI_API_KEY && !env.GOOGLE_GENERATIVE_AI_API_KEY && !(vector && env.ANTHROPIC_API_KEY)) throw httpError(403, "Connect your own image-generation API first.");
 
   const recentRuns = Array.isArray(payload?.recentRuns) ? payload.recentRuns.slice(0, 3) : [];
   const direction = String(payload?.direction || "").trim().slice(0, 1500);
@@ -67,6 +72,7 @@ export async function prepareMediaJob(userId, payload, env = process.env, artwor
   if (previous && (!["cancelled", "failed"].includes(previous.status) || artwork.automatic && previous.status === "failed")) return { job: serializeJob(previous, env) };
   const artworkId = artwork && createHash("sha256").update(JSON.stringify([userId, projectId, artwork.signature, artwork.format, previous?.id || ""])).digest("hex");
   const metadata = artwork ? { brandArtwork: { signature: artwork.signature, format: artwork.format } } : {};
+  const imageTask = sourceAssetId ? "media.edit" : "media.image";
   const job = {
     id: artworkId || randomUUID(),
     userId,
@@ -75,11 +81,11 @@ export async function prepareMediaJob(userId, payload, env = process.env, artwor
     title: artwork?.title || (kind === "image" ? "Campaign-ready image" : "Short campaign video"),
     prompt,
     aspectRatio: artwork?.aspectRatio || (kind === "image" ? "4:5" : "9:16"),
-    resolution: kind === "image" ? "1K" : "720p",
-    durationSeconds: kind === "video" ? 6 : null,
-    estimatedCostCents: vector ? VECTOR_ESTIMATE_CENTS : kind === "image" ? imageEstimateCents(env, sourceAssetId) : VIDEO_ESTIMATE_CENTS,
+    resolution: kind === "video" ? mediaSetting(env, "media.video", "resolution") : vector ? "1K" : mediaSetting(env, imageTask, "resolution"),
+    durationSeconds: kind === "video" ? mediaSetting(env, "media.video", "durationSeconds") : null,
     sourceAssetId,
   };
+  job.estimatedCostCents = vector ? VECTOR_ESTIMATE_CENTS : kind === "image" ? imageEstimateCents(env, imageTask, job.resolution) : videoEstimateCents(job.resolution, job.durationSeconds);
 
   const result = await getPool(env).query(
     `INSERT INTO market_agent_media_jobs
@@ -194,7 +200,8 @@ export async function runQueuedBrandArtworkJob({ jobId, userId, projectId }, env
     [jobId, userId, projectId],
   );
   if (row?.status !== "approved") return;
-  const configured = !textOnlyAccess(env) && (env.OPENAI_API_KEY || env.GOOGLE_GENERATIVE_AI_API_KEY);
+  const configured = !textOnlyAccess(env) && (env.OPENAI_API_KEY || env.GOOGLE_GENERATIVE_AI_API_KEY
+    || row.usage.brandArtwork.format === "svg" && env.ANTHROPIC_API_KEY);
   if (!configured || !await isStillNeeded(row.usage.brandArtwork.signature)) {
     await getPool(env).query("UPDATE market_agent_media_jobs SET status='cancelled', updated_at=NOW() WHERE id=$1 AND status='approved'", [row.id]);
     return;
@@ -278,10 +285,13 @@ export async function createImage(job, env) {
       } catch (error) {
         if (![400, 403, 404].includes(error.providerStatus)
           || !/\b(?:svg|(?:vector|image) model|output.format|model_not_found|gpt-image-[\d.]+[-\w]*)\b/i.test(error.message)) throw error;
-        if (!env.GOOGLE_GENERATIVE_AI_API_KEY) return createOpenAIVector(job, env);
       }
     }
-    return providerFor(env, "media.vectorAuthor") === "openai" ? createOpenAIVector(job, env) : createGeminiVector(job, env);
+    const author = providerFor(env, "media.vectorAuthor");
+    if (author === "anthropic") return createClaudeVector(job, env);
+    if (author === "openai") return createOpenAIVector(job, env);
+    if (author === "google") return createGeminiVector(job, env);
+    throw new Error("Connect an API that can draw vector artwork.");
   }
   const sourceImage = job.source_asset_id ? await loadSourceImage(job, env) : null;
   const task = sourceImage ? "media.edit" : "media.image";
@@ -315,6 +325,26 @@ async function createGeminiVector(job, env) {
   return vectorOutput(text, data.usage);
 }
 
+async function createClaudeVector(job, env) {
+  const response = await fetch("https://api.anthropic.com/v1/messages", {
+    method: "POST",
+    headers: { "x-api-key": env.ANTHROPIC_API_KEY, "anthropic-version": "2023-06-01", "Content-Type": "application/json" },
+    body: JSON.stringify({
+      model: modelFor(env, "media.vectorAuthor", "anthropic"),
+      system: vectorAuthorPrompt(job.prompt, "anthropic", env).instructions,
+      max_tokens: tokenLimit(env, "media.vectorAuthor", 6500),
+      messages: [{ role: "user", content: job.prompt }],
+      output_config: { format: { type: "json_schema", schema: vectorSchema } },
+    }),
+    signal: AbortSignal.timeout(180_000),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw providerError(response.status, data);
+  if (data.stop_reason === "max_tokens") throw new Error("The vector generator ran out of room to finish the drawing.");
+  const text = (data.content || []).filter((part) => part.type === "text").map(({ text }) => text).join("");
+  return vectorOutput(text, data.usage);
+}
+
 async function createOpenAIVector(job, env) {
   const response = await fetch("https://api.openai.com/v1/responses", {
     method: "POST",
@@ -338,15 +368,16 @@ function vectorOutput(text, usage) {
   let svg;
   try { svg = JSON.parse(text)?.svg; } catch { /* A truncated response must not be published as an SVG. */ }
   if (typeof svg !== "string" || !svg.trim()) throw new Error("The vector generator did not return a usable drawing.");
-  return { steps: [{ content: [{ type: "image", data: Buffer.from(svg.trim()).toString("base64"), mime_type: "image/svg+xml" }] }], usage: usage || {} };
+  // `authored` marks a drawing written by a text model, whose usage is text tokens and not image tokens.
+  return { authored: true, steps: [{ content: [{ type: "image", data: Buffer.from(svg.trim()).toString("base64"), mime_type: "image/svg+xml" }] }], usage: usage || {} };
 }
 
 async function openAIImageEdit(job, sourceImage, env) {
   const form = new FormData();
   form.append("model", modelFor(env, "media.edit", "openai"));
   form.append("prompt", job.prompt);
-  form.append("size", imageSize(job.aspect_ratio));
-  form.append("quality", "medium");
+  form.append("size", imageSize(job.aspect_ratio, job.resolution));
+  form.append("quality", mediaSetting(env, "media.edit", "quality"));
   form.append("output_format", "png");
   form.append("image", new Blob([sourceImage.bytes], { type: sourceImage.mimeType }), sourceImage.name);
   const response = await fetch("https://api.openai.com/v1/images/edits", {
@@ -384,8 +415,8 @@ async function openAIImage(job, env, format = "png") {
     body: JSON.stringify({
       model: modelFor(env, vector ? "media.vector" : "media.image", "openai"),
       prompt: job.prompt,
-      size: imageSize(job.aspect_ratio),
-      quality: vector ? "low" : "medium",
+      size: imageSize(job.aspect_ratio, vector ? "1K" : job.resolution),
+      quality: mediaSetting(env, vector ? "media.vector" : "media.image", "quality"),
       output_format: format,
       n: 1,
     }),
@@ -401,7 +432,16 @@ async function openAIImage(job, env, format = "png") {
   };
 }
 
-function imageSize(aspect) {
+// 1K keeps the three standard sizes every GPT image model accepts. Larger outputs use exact aspect
+// ratios; each edge is a multiple of 16 and 2K stays inside the non-experimental 2560x1440 pixel budget.
+const LARGE_IMAGE_SIZES = {
+  "2K": { "1:1": "1920x1920", "4:5": "1600x2000", "2:3": "1536x2304", "9:16": "1440x2560", "3:2": "2304x1536", "16:9": "2560x1440" },
+  "4K": { "1:1": "2880x2880", "4:5": "2560x3200", "2:3": "2304x3456", "9:16": "2160x3840", "3:2": "3456x2304", "16:9": "3840x2160" },
+};
+
+export function imageSize(aspect, resolution = "1K") {
+  const large = LARGE_IMAGE_SIZES[resolution]?.[aspect];
+  if (large) return large;
   if (["4:5", "9:16", "2:3"].includes(aspect)) return "1024x1536";
   return ["3:2", "16:9"].includes(aspect) ? "1536x1024" : "1024x1024";
 }
@@ -423,6 +463,7 @@ async function createVideo(job, env) {
       type: "video",
       aspect_ratio: job.aspect_ratio,
       resolution: job.resolution,
+      ...(job.duration_seconds ? { duration: `${Number(job.duration_seconds)}s` } : {}),
       delivery: "uri",
     },
     generation_config: { video_config: { task: "text_to_video" } },
@@ -489,7 +530,7 @@ async function finalizeMedia(job, response, env) {
     contentType: mimeType,
     cacheControlMaxAge: 31_536_000,
   });
-  const actualCostCents = vector ? null : calculateActualCost(job.kind, response.usage, Number(job.estimated_cost_cents));
+  const actualCostCents = response.authored ? null : calculateActualCost(job.kind, response.usage, Number(job.estimated_cost_cents), env);
   const result = await getPool(env).query(
     `UPDATE market_agent_media_jobs
      SET status = 'complete', asset_url = $3, mime_type = $4,
@@ -526,15 +567,24 @@ async function mediaBytes(media, env) {
   };
 }
 
-function calculateActualCost(kind, usage = {}, fallback) {
-  if (kind === "image") return 7;
-  const input = Number(usage.total_input_tokens || 0);
+// Prices in dollars per million tokens, from each provider's published rate card.
+export function calculateActualCost(kind, usage = {}, fallback, env = {}) {
+  const cents = (dollars) => Math.max(1, Math.ceil(dollars * 100));
   const modalities = Array.isArray(usage.output_tokens_by_modality) ? usage.output_tokens_by_modality : [];
-  const videoTokens = Number(modalities.find((entry) => String(entry.modality).toLowerCase() === "video")?.tokens || 0);
-  const textTokens = Number(modalities.find((entry) => String(entry.modality).toLowerCase() === "text")?.tokens || 0);
-  if (!videoTokens) return fallback;
-  const dollars = (input * 1.5 + videoTokens * 17.5 + textTokens * 9) / 1_000_000;
-  return Math.max(1, Math.ceil(dollars * 100));
+  const tokens = (name) => Number(modalities.find((entry) => String(entry.modality).toLowerCase() === name)?.tokens || 0);
+  if (kind === "image") {
+    if (usage.output_tokens != null) {
+      const details = usage.input_tokens_details || {};
+      const imageInput = Number(details.image_tokens || 0);
+      const textInput = Number(details.text_tokens ?? Math.max(0, Number(usage.input_tokens || 0) - imageInput));
+      return cents((textInput * 5 + imageInput * 8 + Number(usage.output_tokens) * 30) / 1_000_000);
+    }
+    if (!tokens("image")) return fallback;
+    return cents((Number(usage.total_input_tokens || 0) * 1.5 + tokens("image") * 30 + tokens("text") * 7.5) / 1_000_000);
+  }
+  if (!tokens("video")) return fallback;
+  const videoRate = /omni-1\.1/.test(modelFor(env, "media.video", "google")) ? 17.5 : 12;
+  return cents((Number(usage.total_input_tokens || 0) * 1.5 + tokens("video") * videoRate + tokens("text") * 9) / 1_000_000);
 }
 
 export function buildMediaPrompt(kind, workspace, recentRuns, direction, env) {
@@ -658,9 +708,14 @@ function assetSignature(id, pathname, expires, env) {
   return createHmac("sha256", key).update(`${id}.${pathname}.${expires}`).digest("base64url");
 }
 
-function imageEstimateCents(env, sourceAssetId) {
-  if (providerFor(env, sourceAssetId ? "media.edit" : "media.image") === "openai") return 15;
-  return IMAGE_ESTIMATE_CENTS;
+function imageEstimateCents(env, task, resolution) {
+  if (providerFor(env, task) !== "openai") return GOOGLE_IMAGE_CENTS[resolution] || GOOGLE_IMAGE_CENTS["2K"];
+  const base = OPENAI_QUALITY_CENTS[mediaSetting(env, task, "quality")] * (OPENAI_RESOLUTION_FACTOR[resolution] || 1);
+  return Math.ceil(base + (task === "media.edit" ? 3 : 0));
+}
+
+function videoEstimateCents(resolution, seconds) {
+  return Math.ceil((VIDEO_CENTS_PER_SECOND[resolution] || VIDEO_CENTS_PER_SECOND["1080p"]) * Number(seconds || 8) * 1.15);
 }
 
 function requiredText(value, message, maxLength) {

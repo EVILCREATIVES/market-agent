@@ -8,6 +8,8 @@ export type WorkTask = {
   rules?: string[];
   creative?: { steps: string[]; samples: { id: CreativePreviewKind; label: string }[] };
   inactive?: boolean;
+  /** Renders a dedicated editor in place of the prompt and model editor. */
+  view?: "chapters";
 };
 export type Workflow = { id: string; label: string; tasks: WorkTask[] };
 
@@ -23,6 +25,7 @@ export const adminWorkflows: Workflow[] = [
     { id: "interview", label: "Interview questions", purpose: "Each question is shown directly to the creator. Their answers become the brief used by the Foundation step.", prompts: ["studio.question.project", "studio.question.audience", "studio.question.alternative", "studio.question.switch", "studio.question.origin", "studio.question.refusal", "studio.question.boundary", "studio.question.example", "studio.question.revision"] },
     { id: "foundation", label: "Foundation", purpose: "Builds the creator’s point of view, the creative direction, and the first semantic relationships from the interview and sources.", models: ["brand.foundation"], prompts: ["studio.composeFoundation", "studio.identityPrinciples", "studio.foundation", "studio.identity", "studio.retry"] },
     { id: "bible", label: "Brand Bible", purpose: "Writes the mission, manifesto, messaging, and 19 Brand chapters. The system prompt combines the Brand Builder principles, writing brief, and creative critique.", models: ["brand.bible"], prompts: ["studio.composeBible", "studio.identityPrinciples", "studio.bible", "studio.manifesto", "studio.critique", "studio.retry"], rules: ["manifesto.minWords", "manifesto.maxWords", "manifesto.oneParagraph", "manifesto.directVoice"] },
+    { id: "chapters", label: "Chapter guidance", purpose: "Sets what each Brand Bible chapter must cover, with an example to follow and one to avoid.", prompts: [], view: "chapters" },
     { id: "guidelines", label: "Visual guidelines", purpose: "Writes the visual rules and briefs the application studies. Creative Assets controls how those briefs become images and SVG files.", models: ["brand.guidelines"], prompts: ["studio.composeGuidelines", "studio.guidelines", "studio.identityPrinciples", "studio.retry"], rules: ["brand.automaticArtwork"] },
     { id: "cube", label: "Semantic Cube", purpose: "Builds the six faces and links the words and signs to the brand’s central tension.", models: ["brand.cube"], prompts: ["studio.composeCube", "studio.expression", "studio.cube", "studio.identityPrinciples", "studio.retry"] },
     { id: "revision", label: "Revise a draft", purpose: "Applies the creator’s changes to the relevant section and keeps the rest of the draft consistent.", models: ["brand.revision"], prompts: ["studio.composeRevision", "studio.revision", "studio.bible", "studio.manifesto", "studio.expression", "studio.retry"] },

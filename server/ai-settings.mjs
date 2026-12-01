@@ -1,5 +1,5 @@
 import { getPool } from "./db.mjs";
-import { behaviorDefaults, isBrandModelTask, modelAccessKey, modelFor, modelTasks, normalizeModelId } from "./ai-model-catalog.mjs";
+import { behaviorDefaults, isBrandModelTask, mediaControls, modelAccessKey, modelFor, modelTasks, normalizeModelId } from "./ai-model-catalog.mjs";
 import { canAssembleSystemPrompt, promptCatalog, promptVariables } from "./ai-prompts.mjs";
 
 export const settingsError = (statusCode, message) => Object.assign(new Error(message), { statusCode });
@@ -30,12 +30,18 @@ export function describeAiSettings(env, accountEnv = {}, brandEnv = accountEnv) 
       const available = providerOrder.filter((provider) => modelAccessKey(access, id, provider));
       return {
         id, group, label, media, parallel, available, providerOrder,
+        controls: mediaControls[id] || {},
         reasoning: isBrandBuilder && id !== "brand.research",
         defaults: Object.fromEntries(providerOrder.map((provider) => [provider, modelFor(defaultsEnv, id, provider)])),
       };
     }),
     behaviors: Object.entries(behaviorDefaults).map(([id, behavior]) => ({ id, ...behavior })),
   };
+}
+
+function validMediaControl(control, value) {
+  if (!control) return false;
+  return control.options ? control.options.includes(value) : Number.isInteger(value) && value >= control.min && value <= control.max;
 }
 
 export function normalizeAiSettings(input) {
@@ -62,6 +68,7 @@ export function normalizeAiSettings(input) {
       if (model) entry[key] = model;
       else if (key === "preferred" && !task.parallel && Object.hasOwn(task.models, value)) entry[key] = value;
       else if (key === "maxTokens" && !task.media && Number.isInteger(value) && value >= 256 && value <= 24_000) entry[key] = value;
+      else if (validMediaControl(mediaControls[id]?.[key], value)) entry[key] = value;
       else if (key === "effort" && id.startsWith("brand.") && id !== "brand.research" && ["low", "medium", "high"].includes(value)) entry[key] = value;
       else throw settingsError(400, `Check the model and limits for ${task.label}.`);
     }

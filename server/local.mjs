@@ -66,7 +66,7 @@ const server = http.createServer(async (req, res) => {
       }
       return json(res, 200, await brandBuilderRequest(account, projectId, body));
     } catch (error) {
-      return json(res, error.statusCode || 500, { error: error.statusCode ? error.message : "Build Your Brand could not finish that action. Your current work is saved." });
+      return json(res, error.statusCode || 500, { error: error.statusCode ? error.message : "The Brand studio could not finish that action. Your current work is saved." });
     }
   }
   if (requestUrl.pathname === "/api/brand-logo" && req.method === "GET") {

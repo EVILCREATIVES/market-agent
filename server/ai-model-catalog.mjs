@@ -41,12 +41,33 @@ export const modelTasks = Object.fromEntries([
   ["asset_decision", "Assets", "Asset analysis and routing", structured],
   ["project_issue_audit", "Assets", "Project issue audit", structured],
   ["approved_project_document", "Assets", "PDF and presentation content", structured],
-  ["media.image", "Media", "Image generation", { google: ["GOOGLE_IMAGE_MODEL", "gemini-nano-banana-2.1"], openai: ["OPENAI_IMAGE_MODEL", "gpt-image-2.5-flare"] }, false, true],
-  ["media.edit", "Media", "Image adaptation", { openai: ["OPENAI_IMAGE_EDIT_MODEL", "OPENAI_IMAGE_MODEL", "gpt-image-2.5-flare"], google: ["GOOGLE_IMAGE_EDIT_MODEL", "GOOGLE_IMAGE_MODEL", "gemini-nano-banana-2.1"] }, false, true],
-  ["media.vector", "Media", "Native SVG generation", { openai: ["OPENAI_VECTOR_MODEL", "gpt-image-2.6-flare"] }, false, true],
-  ["media.vectorAuthor", "Media", "SVG vector authoring", { google: ["GOOGLE_VECTOR_MODEL", ...google], openai: ["OPENAI_VECTOR_AUTHOR_MODEL", ...openai] }],
-  ["media.video", "Media", "Video generation", { google: ["GOOGLE_VIDEO_MODEL", "gemini-omni-1.1-flash"] }, false, true],
+  ["media.image", "Media", "Image generation", { openai: ["OPENAI_IMAGE_MODEL", "gpt-image-2.5-sunburst"], google: ["GOOGLE_IMAGE_MODEL", "gemini-nano-banana-2.1"] }, false, true],
+  ["media.edit", "Media", "Image adaptation", { openai: ["OPENAI_IMAGE_EDIT_MODEL", "OPENAI_IMAGE_MODEL", "gpt-image-2.5-sunburst"], google: ["GOOGLE_IMAGE_EDIT_MODEL", "GOOGLE_IMAGE_MODEL", "gemini-nano-banana-2.1"] }, false, true],
+  ["media.vector", "Media", "Native SVG generation", { openai: ["OPENAI_VECTOR_MODEL", "gpt-image-2.6-sunburst"] }, false, true],
+  ["media.vectorAuthor", "Media", "SVG vector authoring", { anthropic: ["ANTHROPIC_VECTOR_MODEL", "claude-opus-5-5"], openai: ["OPENAI_VECTOR_AUTHOR_MODEL", ...openai], google: ["GOOGLE_VECTOR_MODEL", ...google] }],
+  ["media.video", "Media", "Video generation", { google: ["GOOGLE_VIDEO_MODEL", "gemini-omni-1.2-flash"] }, false, true],
 ].map(([id, group, label, models, parallel = false, media = false]) => [id, { group, label, models, parallel, media }]));
+
+// Output controls the owner can change per media route in Admin.
+const imageQuality = { label: "Rendering quality", options: ["low", "medium", "high", "xhigh", "max"], default: "high" };
+const imageResolution = { label: "Resolution", options: ["1K", "2K", "4K"], default: "2K" };
+export const mediaControls = {
+  "media.image": { quality: imageQuality, resolution: imageResolution },
+  "media.edit": { quality: imageQuality, resolution: imageResolution },
+  "media.vector": { quality: { ...imageQuality, default: "high" } },
+  "media.video": {
+    resolution: { label: "Resolution", options: ["360p", "720p", "1080p", "4k"], default: "1080p" },
+    durationSeconds: { label: "Clip length in seconds", min: 3, max: 15, default: 8 },
+  },
+};
+
+export function mediaSetting(env, task, key) {
+  const control = mediaControls[task]?.[key];
+  if (!control) return undefined;
+  const value = env.MARKET_AGENT_AI_SETTINGS?.models?.[task]?.[key];
+  const valid = control.options ? control.options.includes(value) : Number.isInteger(value) && value >= control.min && value <= control.max;
+  return valid ? value : control.default;
+}
 
 export const behaviorDefaults = {
   "agent.issueAudit": { group: "Agent", label: "Audit generated work for new project issues", default: true },
@@ -58,7 +79,7 @@ export const behaviorDefaults = {
   "brand.automaticArtwork": { group: "Brand Builder", label: "Automatically create missing visual studies and SVG concepts", default: true },
 };
 
-const credentialKeys = { openai: "OPENAI_API_KEY", google: "GOOGLE_GENERATIVE_AI_API_KEY", anthropic: "ANTHROPIC_API_KEY" };
+export const credentialKeys = { openai: "OPENAI_API_KEY", google: "GOOGLE_GENERATIVE_AI_API_KEY", anthropic: "ANTHROPIC_API_KEY" };
 
 export const modelIdLimit = 200;
 
