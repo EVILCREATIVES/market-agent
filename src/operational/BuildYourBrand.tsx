@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from "react";
 import { ArrowDown, ArrowRight, ArrowUpRight, Check, CircleAlert, Compass, Download, Eye, LoaderCircle, Maximize2, Pencil, Plus, ScrollText, Sparkles, Trash2, X } from "lucide-react";
 import { apiFetch } from "../auth";
 import { readBrandDraft } from "./brand-draft-read";
@@ -10,14 +10,14 @@ import sectionList from "./brand-builder-sections.json";
 import relationships from "./brand-relationships.json";
 import type { BrandBuilderData, BrandDiscovery, BrandFace, BrandFoundation, BrandLesson, BrandMeaning, BrandPreview, BrandSourceRecord, BrandSystem, BrandTheme } from "./brand-builder-types";
 import type { ProductWorkspace } from "./types";
-import type { BrandPdfKind } from "./brand-pdf";
 import { bibleChapterCopy, brandSourceUrl, faceTitle, publicationEditor, publicationPalette, readableInk } from "./brand-publication";
-import { selectBrandArtwork, useBrandArtwork, type ArtworkFormat } from "./brand-artwork";
+import { useBrandArtwork, type ArtworkFormat } from "./brand-artwork";
 import { publicationLogos } from "./brand-publication-logo.mjs";
-import { PHOTOGRAPHY_INDEX } from "./brand-study-artwork.mjs";
 import "./build-your-brand.css";
 
 const SOURCES = "Sources & assets";
+type PrintDocument = "bible" | "guidelines" | "book";
+const printTitles: Record<PrintDocument, string> = { bible: "Brand Bible", guidelines: "Visual Guidelines", book: "Brand Book" };
 const views = ["Studio", "Brand Bible", "Visual guidelines", "Semantic Cube", SOURCES, "Memory"] as const;
 type View = typeof views[number];
 const viewSlug = (view: string) => view.toLowerCase().replace(/[^a-z]+/g, "-");
@@ -84,6 +84,8 @@ export default function BuildYourBrand({ workspace, onWorkspaceUpdate, sources, 
   const [chapter, setChapter] = useState<typeof chapters[number]>("Foundation");
   const [selectedDraft, setSelectedDraft] = useState<boolean>();
   const [approving, setApproving] = useState(false);
+  const [printing, setPrinting] = useState<PrintDocument>();
+  const printStage = useRef<HTMLDivElement>(null);
 
   async function read(signal?: AbortSignal) {
     const url = `/api/brand-builder?projectId=${encodeURIComponent(workspace.id)}`;
@@ -238,36 +240,28 @@ export default function BuildYourBrand({ workspace, onWorkspaceUpdate, sources, 
     return result;
   };
 
-  // Saves the Visual guidelines exactly as shown, through the browser's "Save as PDF".
-  async function printGuidelines(orientation: "portrait" | "landscape") {
-    const shown = document.querySelector<HTMLElement>(".byb-guidelines");
-    if (!shown || !readingSystem) return;
-    const { printPublication } = await import("./brand-print");
-    notify("In the print window, choose “Save as PDF” as the destination.");
-    await printPublication(shown, orientation, `${readingSystem.name} - Visual Guidelines - ${readingVersion ? `Version ${readingVersion}` : "Draft"}`);
-  }
-
-  async function exportPdf(kind: BrandPdfKind, landscape = false) {
-    if (!readingSystem || !readingAxis || busy) return;
+  // Saves a publication as a PDF that looks like the page: the document is laid out off screen in full
+  // (every Bible chapter, the whole guide), then handed to the browser's "Save as PDF".
+  async function exportPdf(document: PrintDocument, orientation: "portrait" | "landscape") {
+    if (!readingSystem || busy) return;
     setBusy("Preparing PDF…");
+    setPrinting(document);
     try {
-      const { downloadBrandPdf } = await import("./brand-pdf-download");
       await fillingArtwork.current;
-      let latest = await refreshArtwork(AbortSignal.timeout(6000)).catch(() => undefined);
-      const inProgress = () => latest?.generated?.some(({ index, job }) => index >= PHOTOGRAPHY_INDEX && ["approved", "running"].includes(job.status));
-      const waitUntil = Date.now() + 180_000;
-      while (inProgress() && Date.now() < waitUntil) {
-        setBusy("Waiting for artwork to finish…");
-        await new Promise((resolve) => window.setTimeout(resolve, 4500));
-        latest = await refreshArtwork(AbortSignal.timeout(6000)).catch(() => latest);
-      }
-      const selected = latest ? selectBrandArtwork(readingSystem, latest) : artwork || undefined;
-      const { omitted } = await downloadBrandPdf({ landscape, kind, system: readingSystem, version: readingVersion, foundation: readingFoundation, sources: readingSources || [] }, workspace, selected, data?.hiddenReferences);
-      notify(inProgress() ? "PDF downloaded with the artwork available so far. Some studies are still being generated."
-        : omitted ? "PDF downloaded. It includes captions for images that could not be loaded." : "PDF downloaded.");
+      await refreshArtwork(AbortSignal.timeout(6000)).catch(() => undefined);
+      const stage = await new Promise<HTMLElement | null>((resolve) => window.setTimeout(() => resolve(printStage.current), 150));
+      if (!stage) throw new Error("The PDF could not be prepared.");
+      // Pictures and Figma previews arrive after the page is laid out; give them a moment.
+      const waitUntil = Date.now() + 9000;
+      const pending = () => [...stage.querySelectorAll("img")].some((picture) => !picture.complete) || Boolean(stage.querySelector(".byb-reference-empty"));
+      while (pending() && Date.now() < waitUntil) await new Promise((resolve) => window.setTimeout(resolve, 300));
+      const { printPublication } = await import("./brand-print");
+      notify("In the print window, choose “Save as PDF” as the destination.");
+      await printPublication(stage, orientation, `${readingSystem.name} - ${printTitles[document]} - ${readingVersion ? `Version ${readingVersion}` : "Draft"}`);
     } catch (error) {
-      notify(error instanceof Error ? error.message : "The PDF could not be downloaded.");
+      notify(error instanceof Error ? error.message : "The PDF could not be prepared.");
     } finally {
+      setPrinting(undefined);
       setBusy("");
     }
   }
@@ -386,17 +380,17 @@ export default function BuildYourBrand({ workspace, onWorkspaceUpdate, sources, 
             <details className="byb-export-menu">
               <summary className="byb-outline"><Download size={15} /> Export PDF</summary>
               <div onClick={(event) => (event.target as HTMLElement).closest("button") && event.currentTarget.closest("details")?.removeAttribute("open")}>
-                {currentView === "Visual guidelines" ? <>
-                  <button type="button" disabled={Boolean(busy)} onClick={() => void printGuidelines("portrait")}>Visual Guidelines as shown · vertical</button>
-                  <button type="button" disabled={Boolean(busy)} onClick={() => void printGuidelines("landscape")}>Visual Guidelines as shown · horizontal</button>
-                </> : <>
-                  <button type="button" disabled={Boolean(busy)} onClick={() => void exportPdf("bible")}>Brand Bible · vertical</button>
-                  <button type="button" disabled={Boolean(busy)} onClick={() => void exportPdf("bible", true)}>Brand Bible · horizontal</button>
-                </>}
-                <button type="button" disabled={Boolean(busy)} onClick={() => void exportPdf("all")}>Brand book (Bible + guidelines) · vertical</button>
-                <button type="button" disabled={Boolean(busy)} onClick={() => void exportPdf("all", true)}>Brand book (Bible + guidelines) · horizontal</button>
+                {(currentView === "Brand Bible" ? ["bible", "guidelines", "book"] as const : ["guidelines", "bible", "book"] as const)
+                  .flatMap((document) => [[document, printTitles[document]] as const]).flatMap(([document, label]) => (["portrait", "landscape"] as const).map((orientation) =>
+                    <button type="button" key={document + orientation} disabled={Boolean(busy)} onClick={() => void exportPdf(document, orientation)}>
+                      {label}{document === "book" ? " (Bible + guidelines)" : ""} · {orientation === "portrait" ? "vertical" : "horizontal"}</button>))}
               </div>
             </details>
+          </div>}
+          {printing && <div className="byb-print-stage" ref={printStage} aria-hidden="true">
+            {printing !== "guidelines" && <BrandBible allChapters system={readingSystem} workspace={workspace} belief={readingFoundation?.belief} sources={readingSources || []} image={image} logo={logo} version={readingVersion} onGuidelines={() => undefined} />}
+            {printing !== "bible" && <BrandVisualGuide system={readingSystem} workspace={workspace} onBrand={() => undefined} artwork={artwork || undefined} urlFor={urlFor} generated={generated} generating
+              artworkStatus="" onGenerate={async () => undefined} onAdoptLogo={async () => undefined} hiddenReferences={data.hiddenReferences} answers={showDraft ? [] : approved?.checks} />}
           </div>}
           {approving && system && <ApprovalChecks questions={system.checks} busy={Boolean(busy)} onCancel={() => setApproving(false)} onApprove={(answers) => void approve(answers)} />}
           {currentView === "Brand Bible" && <BibleReader onEdit={canEdit ? editEntry : undefined} busy={Boolean(busy)} system={readingSystem} workspace={workspace} belief={readingFoundation?.belief} sources={readingSources || []} image={image} logo={logo} version={readingVersion} onGuidelines={() => selectView("Visual guidelines")} />}
@@ -490,7 +484,7 @@ function ApprovalChecks({ questions, busy, onCancel, onApprove }: { questions: s
   </dialog>;
 }
 
-interface BibleProps { onEdit?: SaveEntry; busy?: boolean; system: BrandSystem; workspace: ProductWorkspace; belief?: string; sources: BrandSourceRecord[]; image?: string; logo?: { url?: string; dark: boolean }; version: number; onGuidelines: () => void }
+interface BibleProps { onEdit?: SaveEntry; busy?: boolean; /** Lays out every chapter one after another, for print. */ allChapters?: boolean; system: BrandSystem; workspace: ProductWorkspace; belief?: string; sources: BrandSourceRecord[]; image?: string; logo?: { url?: string; dark: boolean }; version: number; onGuidelines: () => void }
 
 function BibleReader(props: BibleProps) {
   const [reading, setReading] = useState(false);
@@ -505,7 +499,7 @@ function BibleReader(props: BibleProps) {
   </>;
 }
 
-function BrandBible({ system, workspace, belief, sources, image, logo, version, onGuidelines, onEdit, busy }: BibleProps) {
+function BrandBible({ system, workspace, belief, sources, image, logo, version, onGuidelines, onEdit, busy, allChapters }: BibleProps) {
   const edit = { onSave: onEdit, busy };
   const [chapter, setChapter] = useState<typeof chapters[number]>("Foundation");
   const [brokenLogo, setBrokenLogo] = useState<string>();
@@ -549,10 +543,12 @@ function BrandBible({ system, workspace, belief, sources, image, logo, version, 
       </div>
     </section>}
     <div className="byb-bible-inner tw:mx-auto tw:w-full" id="brand-bible-chapters">
-      <nav aria-label="Brand Bible chapters" className="byb-bible-chapters tw:flex tw:flex-wrap tw:gap-3">{chapters.map((item) => <button key={item} aria-pressed={chapter === item} onClick={() => setChapter(item)}>{chapterLabel[item]}</button>)}</nav>
+      {!allChapters && <nav aria-label="Brand Bible chapters" className="byb-bible-chapters tw:flex tw:flex-wrap tw:gap-3">{chapters.map((item) => <button key={item} aria-pressed={chapter === item} onClick={() => setChapter(item)}>{chapterLabel[item]}</button>)}</nav>}
       <div className="byb-bible-sections tw:grid tw:gap-8">
-        {chapter === "Identity" && nameUse && <section className="byb-bible-section"><h3>Written name and wordmark</h3><Editable {...edit} path="messaging.nameUse" value={system.messaging!.nameUse} label="Written name"><p>{nameUse}</p></Editable></section>}
-        {sectionList.filter((item) => item.group === chapter).map((item) => {
+        {(allChapters ? chapters : [chapter]).map((current) => <Fragment key={current}>
+        {allChapters && <h2 className="byb-bible-chapter-title">{chapterLabel[current]}</h2>}
+        {current === "Identity" && nameUse && <section className="byb-bible-section"><h3>Written name and wordmark</h3><Editable {...edit} path="messaging.nameUse" value={system.messaging!.nameUse} label="Written name"><p>{nameUse}</p></Editable></section>}
+        {sectionList.filter((item) => item.group === current).map((item) => {
         const section = chapterCopy.get(item.id);
         if (!section) return null;
         const { text, example } = section;
@@ -561,7 +557,8 @@ function BrandBible({ system, workspace, belief, sources, image, logo, version, 
           {text && <Editable {...edit} path={`sections.${item.id}.text`} value={system.sections.find(({ id }) => id === item.id)!.text} label={item.title}><p>{text}</p></Editable>}
           {example && <Editable {...edit} path={`sections.${item.id}.example`} value={system.sections.find(({ id }) => id === item.id)!.example} label="Example"><blockquote>{example}</blockquote></Editable>}
           <Sources records={sources.filter(({ id }) => section.sourceIds.includes(id))} /></div></section>;
-      })}</div>
+      })}
+        </Fragment>)}</div>
       <button className="byb-bible-link" onClick={onGuidelines}>Open visual guidelines <ArrowUpRight size={16} /></button>
     </div>
   </article>;

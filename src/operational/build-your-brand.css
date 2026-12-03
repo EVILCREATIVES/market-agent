@@ -446,3 +446,15 @@
   .byb-print-root .byb-guide-study--playing > * { opacity: 1 !important; transform: none !important; }
   .byb-print-root summary { list-style: none; }
 }
+
+/* The document being prepared for a PDF is laid out off screen at a page-like width. */
+.byb-print-stage { position: absolute; left: -200vw; top: 0; width: 1040px; pointer-events: none; }
+.byb-bible-chapter-title { margin: 18px 0 0; padding-top: 14px; border-top: 1px solid color-mix(in srgb, currentColor, transparent 70%); font: 650 26px/1.15 var(--byb-display-font); }
+@media print {
+  .byb-print-root .byb-print-stage { position: static; width: auto; }
+  .byb-print-root .byb-bible { border: 0; border-radius: 0; overflow: visible; }
+  .byb-print-root .byb-bible-link { display: none !important; }
+  .byb-print-root .byb-bible + .byb-guidelines { break-before: page; }
+  .byb-print-root :is(.byb-bible-section, .byb-audience-messages article) { break-inside: avoid; }
+  .byb-print-root .byb-bible-chapter-title { break-after: avoid; }
+}
