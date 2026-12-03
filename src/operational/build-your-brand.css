@@ -260,17 +260,11 @@
 .byb-layout-figure figcaption { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-top: 8px; font-size: 12.5px; }
 .byb-layout-figure figcaption small { flex-basis: 100%; color: var(--byb-muted); }
 /* Motion storyboard: numbered frames, each one step further into the transition. */
-.byb-storyboard { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit,minmax(min(100%,150px),1fr)); margin: 0 0 16px; padding: 0; list-style: none; }
-.byb-storyboard li { min-width: 0; }
-.byb-storyboard strong { display: block; margin-top: 7px; font-size: 12px; }
-.byb-storyboard p { margin: 2px 0 0; color: var(--byb-muted); font-size: 13px; }
-.byb-storyboard-frame { display: grid; grid-template-columns: 1fr 1fr; gap: 6%; aspect-ratio: 16 / 10; padding: 9%; border: 1px solid var(--byb-line); background: var(--byb-paper); }
-.byb-storyboard-frame { background-image: linear-gradient(color-mix(in srgb, var(--byb-paper), transparent calc(var(--frame-progress) * 100%)), color-mix(in srgb, var(--byb-paper), transparent calc(var(--frame-progress) * 100%))), var(--frame-image, none); background-size: cover; background-position: center; }
-.byb-storyboard-frame[style*="--frame-image"] span { visibility: hidden; }
-.byb-storyboard-frame span { background: color-mix(in srgb, var(--byb-ink), transparent 70%); opacity: clamp(.12, calc(.12 + var(--frame-progress) * 2), 1); }
-.byb-storyboard-frame span + span { background: var(--guide-primary); opacity: clamp(.06, calc(var(--frame-progress) * 2 - .9), 1); transform: translateX(calc((1 - var(--frame-progress)) * 22%)); }
 .byb-storyboard-image { margin: 0 0 14px; }
-.byb-storyboard-image img { display: block; width: 100%; max-height: 420px; object-fit: contain; border: 1px solid var(--byb-line); background: #efeee9; }
+.byb-storyboard-image img { display: block; max-width: 100%; max-height: 460px; width: auto; height: auto; margin-inline: auto; border: 1px solid var(--byb-line); }
+.byb-storyboard-steps { margin: 0 0 16px; }
+.byb-storyboard-steps ol { margin: 6px 0 0; padding-left: 20px; color: var(--byb-muted); }
+.byb-storyboard-steps li + li { margin-top: 3px; }
 .byb-storyboard-image figcaption { margin-top: 5px; color: var(--byb-muted); font-size: 12px; }
 .byb-checks { display: grid; gap: 10px; padding-left: 18px; }
 .byb-check-answer { margin: 4px 0 0; color: var(--byb-muted); }
@@ -438,7 +432,7 @@
   .byb-print-root * { -webkit-print-color-adjust: exact; print-color-adjust: exact; animation: none !important; }
   .byb-print-root :is(button, .byb-guide-index, .byb-study-tools, .byb-entry-edit, .byb-slides-nav, .byb-alert, [role="status"]) { display: none !important; }
   .byb-print-root :is(.byb-guide-card, .byb-guide-hero) { break-inside: auto; box-shadow: none; }
-  .byb-print-root :is(figure, .byb-spec-rules > div, .byb-storyboard li, .byb-checks li, h3, h4) { break-inside: avoid; }
+  .byb-print-root :is(figure, .byb-spec-rules > div, .byb-checks li, h3, h4) { break-inside: avoid; }
   .byb-print-root :is(h3, h4) { break-after: avoid; }
   /* A slideshow prints every picture, side by side. */
   .byb-print-root .byb-slides-track { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 10px; overflow: visible; border: 0; }

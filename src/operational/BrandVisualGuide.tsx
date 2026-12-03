@@ -356,20 +356,19 @@ export default function BrandVisualGuide({ system, workspace, onBrand, artwork, 
         <Rules {...editing} entries={[[proposedSpec.test(design.composition.grid) ? "Layout settings to test" : "Grid", design.composition.grid, "design.composition.grid"], ["Spacing", design.composition.spacing, "design.composition.spacing"], ["Hierarchy", design.composition.hierarchy, "design.composition.hierarchy"], ["Graphic elements", design.composition.graphics, "design.composition.graphics"]]} />
       </section>
       <section className="byb-guide-card" id="byb-guide-motion"><h3>Motion</h3>
-        <p className="byb-guide-lead">Applies to anything that moves: video, reels, animated ads, page transitions. The example plays the brand's transition on a real piece; the storyboard below breaks it into frames.</p>
+        <p className="byb-guide-lead">Applies to anything that moves: video, reels, animated ads, page transitions. A storyboard is a comic strip of one movement: each numbered frame is the same screen a moment later, so reading 1 to 4 shows how a piece should appear.</p>
         {example && <figure className="byb-layout-example">
           <Study key={plays} playing layout={example.application.layout} dark={example.dark} logo={example.logo} name={system.name} headline={example.application.headline} copy={example.application.copy}
             image={example.url} alt={example.reference?.name} />
           <figcaption><span><b>Example</b> {example.application.format} · illustrative animation</span>
             <button type="button" className="byb-outline" onClick={() => setPlays(plays + 1)}><RotateCcw size={13} /> Play again</button></figcaption>
         </figure>}
-        {storyboardImage && <figure className="byb-storyboard-image"><img src={storyboardImage} alt="Generated storyboard of the brand transition" loading="lazy" /><figcaption>Generated storyboard · illustrative {regenerate(STORYBOARD_INDEX, "storyboard")}</figcaption></figure>}
+        {storyboardImage && <figure className="byb-storyboard-image"><img src={storyboardImage} alt="Generated storyboard of the brand transition" loading="lazy" /><figcaption>Storyboard of the brand transition · read the frames in number order · illustrative {regenerate(STORYBOARD_INDEX, "storyboard")}</figcaption></figure>}
         {storyboardJob && ["approved", "running"].includes(storyboardJob.status) && <p role="status">Drawing the storyboard…</p>}
         {storyboardJob?.status === "failed" && <div className="byb-study-tools"><p role="status">{storyboardJob.error || "The storyboard could not be drawn."}</p>
           <button type="button" className="byb-outline" disabled={generating} onClick={() => void onGenerate(STORYBOARD_INDEX, "png")}><RotateCcw size={13} /> Retry storyboard</button></div>}
-        <ol className="byb-storyboard">{storyboardFrames(design.motion.transition).map((step, index, steps) => <li key={index}>
-          <div className="byb-storyboard-frame" aria-hidden="true" style={{ "--frame-progress": steps.length > 1 ? index / (steps.length - 1) : 1, ...(example?.url ? { "--frame-image": `url("${example.url}")` } : {}) } as CSSProperties}><span /><span /></div>
-          <strong>Frame {index + 1}</strong><p>{step}</p></li>)}</ol>
+<div className="byb-storyboard-steps"><strong>{storyboardImage ? "What the frames show" : "The transition, step by step"}</strong>
+          <ol>{storyboardFrames(design.motion.transition).map((step, index) => <li key={index}>{step}</li>)}</ol></div>
         <Rules {...editing} entries={[[proposedSpec.test(design.motion.timing) ? "Timing to test" : "Timing", design.motion.timing, "design.motion.timing"], ["Transition", design.motion.transition, "design.motion.transition"], ["Avoid", design.motion.avoid, "design.motion.avoid"]]} />
       </section>
       <section className="byb-guide-card" id="byb-guide-applications"><h3>Application studies</h3>
