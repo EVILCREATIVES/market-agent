@@ -293,7 +293,7 @@ function rememberRevision(data, previous, replacement, reason, at) {
 }
 
 // The hand-editable entries of a brand system, addressed by a dotted path such as
-// "design.photography.subject" or "checks.2". Only existing written entries can be changed.
+// "design.photography.subject" or "design.motion.timing". Only existing written entries can be changed.
 const ENTRY_PATHS = [
   [/^mission$/, "Brand Bible · Mission"], [/^manifesto$/, "Brand Bible · Manifesto"],
   [/^messaging\.(primary|nameUse)$/, "Brand Bible · Message"],
@@ -307,7 +307,6 @@ const ENTRY_PATHS = [
   [/^design\.composition\.(grid|spacing|hierarchy|graphics)$/, "Visual guidelines · Layout"],
   [/^design\.motion\.(timing|transition|avoid)$/, "Visual guidelines · Motion"],
   [/^design\.applications\.\d+\.(headline|copy|rule)$/, "Visual guidelines · Application"],
-  [/^checks\.\d+$/, "Before it goes out"],
 ];
 
 export function brandEntry(system, path) {

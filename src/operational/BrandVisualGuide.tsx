@@ -398,9 +398,9 @@ export default function BrandVisualGuide({ system, workspace, onBrand, artwork, 
       </section>
     </>}
     <section className="byb-guide-card" id="byb-guide-checks"><h3>Before it goes out</h3>
-      <ul className="byb-checks">{system.checks.map((check, index) => {
+      <ul className="byb-checks">{system.checks.map((check) => {
         const answer = answers.find(({ question }) => question === check)?.answer;
-        return <li key={check}><Editable path={`checks.${index}`} value={check} label="Question" onSave={onEdit} busy={generating}><span>{check}</span></Editable>
+        return <li key={check}><span>{check}</span>
           {answer && <p className="byb-check-answer"><b>Answered at approval</b> {answer}</p>}</li>;
       })}</ul></section>
   </Lightbox>;

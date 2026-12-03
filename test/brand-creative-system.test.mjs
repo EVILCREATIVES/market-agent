@@ -206,11 +206,10 @@ test("only written entries of a brand system can be corrected by path", async ()
   assert.equal(subject.label, "Visual guidelines · Photography");
   subject.write("Only venue worlds.");
   assert.equal(system.design.photography.subject, "Only venue worlds.");
-  assert.equal(brandEntry(system, "checks.0").read(), "Is the scene captioned as imagined?");
   assert.equal(brandEntry(system, "messaging.audiences.0.promise").read(), "Step in.");
   brandEntry(system, "mission").write("A visit that lives on.");
   assert.equal(system.mission, "A visit that lives on.");
-  for (const path of ["name", "design.palette.0.value", "design.composition.columns", "checks.4", "design.photography.missing", "__proto__.polluted", "design.palette.constructor.use"]) {
+  for (const path of ["name", "design.palette.0.value", "design.composition.columns", "checks.0", "design.photography.missing", "__proto__.polluted", "design.palette.constructor.use"]) {
     assert.equal(brandEntry(system, path), null, path);
   }
 });
