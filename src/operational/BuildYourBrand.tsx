@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type R
 import { ArrowDown, ArrowRight, ArrowUpRight, Check, CircleAlert, Compass, Download, Eye, LoaderCircle, Maximize2, Pencil, Plus, ScrollText, Sparkles, Trash2, X } from "lucide-react";
 import { apiFetch } from "../auth";
 import { readBrandDraft } from "./brand-draft-read";
-import BrandVisualGuide, { useSpecimenFonts } from "./BrandVisualGuide";
+import BrandVisualGuide, { Lightbox, useSpecimenFonts } from "./BrandVisualGuide";
 import { Editable, type SaveEntry } from "./BrandEditable";
 import SemanticNetwork from "./SemanticNetwork";
 import questions from "./brand-builder-questions.json";
@@ -523,7 +523,7 @@ function BrandBible({ system, workspace, belief, sources, image, logo, version, 
         {mission && <div className="byb-bible-mission"><h3>Mission</h3><Editable {...edit} path="mission" value={system.mission || mission} label="Mission"><p>{mission}</p></Editable></div>}
         <a className="byb-bible-link" href={system.manifesto ? "#brand-bible-manifesto" : "#brand-bible-chapters"}>Read the brand <ArrowDown size={16} /></a>
       </div>
-      {image ? <img loading="lazy" src={image} alt="" className="byb-bible-image" /> : <div className="byb-bible-graphic" aria-hidden="true"><span>{system.name.slice(0, 1)}</span></div>}
+      {image ? <Lightbox className="byb-bible-image-box"><img loading="lazy" src={image} alt="Brand cover artwork" className="byb-bible-image" /></Lightbox> : <div className="byb-bible-graphic" aria-hidden="true"><span>{system.name.slice(0, 1)}</span></div>}
     </section>
     {manifesto && <section className="byb-bible-inner byb-bible-manifesto" id="brand-bible-manifesto">
       <h3>Manifesto</h3><Editable {...edit} path="manifesto" value={manifesto} label="Manifesto" />

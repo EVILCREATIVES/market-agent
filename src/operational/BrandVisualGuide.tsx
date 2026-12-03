@@ -107,6 +107,37 @@ function Slideshow({ label, children }: { label: string; children: ReactNode }) 
   </div>;
 }
 
+// One application study, set on the brand's own grid with its real type, logo and image.
+// `grid` draws the columns over it; `playing` reveals its parts in order, as a motion example.
+function Study({ layout, dark, logo, name, headline, copy, image, alt, grid, playing }: {
+  layout: string; dark: boolean; logo?: { url: string; name: string }; name: string; headline: string; copy: string;
+  image?: string; alt?: string; grid?: number; playing?: boolean;
+}) {
+  return <div className={`byb-guide-study byb-guide-study--${layout}${dark ? " byb-guide-study--dark" : ""}${playing ? " byb-guide-study--playing" : ""}`}>
+    {grid ? <div className="byb-guide-study-grid" aria-hidden="true">{Array.from({ length: grid }, (_, i) => <span key={i} />)}</div> : null}
+    <div className="byb-guide-study-mark">{logo ? <img src={logo.url} alt={logo.name} /> : <span>{name}</span>}</div>
+    <div className="byb-guide-study-copy"><strong>{headline}</strong><p>{copy}</p></div>
+    {image ? <img className="byb-guide-study-photo" src={image} alt={alt || ""} loading="lazy" referrerPolicy="no-referrer" />
+      : <div className="byb-guide-study-photo byb-guide-study-art" aria-hidden="true"><span /><span /></div>}
+  </div>;
+}
+
+// Click any picture inside to see it large. Small marks inside buttons and links are left alone.
+export function Lightbox({ children, className, style }: { children: ReactNode; className?: string; style?: CSSProperties }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [picture, setPicture] = useState<{ src: string; alt: string }>();
+  useEffect(() => { if (picture && !dialog.current?.open) dialog.current?.showModal(); }, [picture]);
+  return <div className={`byb-zoomable ${className || ""}`} style={style} onClick={(event) => {
+    const target = event.target as HTMLElement;
+    if (target instanceof HTMLImageElement && !target.closest("button, a, dialog") && target.naturalWidth > 0) setPicture({ src: target.currentSrc || target.src, alt: target.alt });
+  }}>
+    {children}
+    {picture && <dialog ref={dialog} className="byb-lightbox" aria-label={picture.alt || "Image"} onClose={() => setPicture(undefined)} onClick={() => dialog.current?.close()}>
+      <img src={picture.src} alt={picture.alt} /><button type="button" className="byb-outline" autoFocus>Close</button>
+    </dialog>}
+  </div>;
+}
+
 function FigmaReferences({ projectId, sources, hidden, busy, onAdd, onRemove }: Pick<ProductWorkspace, "sources"> & {
   projectId: string; hidden: string[]; busy?: boolean;
   onAdd?: (url: string, label: string) => Promise<unknown>; onRemove?: (url: string) => Promise<unknown>;
@@ -182,6 +213,8 @@ export default function BrandVisualGuide({ system, workspace, onBrand, artwork, 
   const storyboardJob = generated.filter(({ index }) => index === STORYBOARD_INDEX).sort((a, b) => b.job.updatedAt.localeCompare(a.job.updatedAt))[0]?.job;
   const storyboardImage = storyboardJob?.status === "complete" && storyboardJob.assetUrl.startsWith("/api/media-asset?") ? storyboardJob.assetUrl : "";
   const editing = { onEdit, busy: generating };
+  const [showGrid, setShowGrid] = useState(true);
+  const [plays, setPlays] = useState(0);
   const savedPalette = (Object.entries(paletteRoles) as [PaletteRole, typeof paletteRoles[PaletteRole]][])
     .flatMap(([role, { key }]) => {
       const value = brand[key];
@@ -204,7 +237,16 @@ export default function BrandVisualGuide({ system, workspace, onBrand, artwork, 
     "--guide-columns": columns, "--guide-copy-columns": titleColumns, "--guide-photo-columns": columns - titleColumns,
     "--guide-gutter": `${design?.composition.gutter || 12}px`, "--guide-margin": `${design?.composition.margin || 18}px`,
   } as CSSProperties;
-  return <div className={`byb-guidelines byb-type-${system.theme.typeStyle}`} style={appearance}>
+  // The first study that has a real image is the worked example for Layout and Motion.
+  const studies = (design?.applications || []).map((application, index) => {
+    const reference = artwork?.applicationImages[index] || references.find(({ id }) => id === application.referenceId);
+    const dark = application.layout === "poster" && Boolean(darkLogo);
+    return { application, index, reference, url: reference && urlFor(reference), dark, logo: dark ? darkLogo : lightLogo };
+  });
+  const example = studies.find(({ url }) => url) || studies[0];
+  const regenerate = (index: number, label: string) => <button type="button" className="byb-textlink byb-regenerate" disabled={generating} onClick={() => void onGenerate(index, "png")}>
+    <RotateCcw size={12} /> Regenerate {label}</button>;
+  return <Lightbox className={`byb-guidelines byb-type-${system.theme.typeStyle}`} style={appearance}>
     <header className="byb-guide-hero">
       <div><h2>{design?.style || "Visual guidelines"}</h2>{design?.rationale ? <Editable path="design.rationale" value={design.rationale} label="Direction" {...{ onSave: onEdit, busy: generating }} /> : <p>{system.theme.direction}</p>}</div>
       {lightLogo && <img className="byb-guide-logo" src={lightLogo.url} alt={lightLogo.name} />}
@@ -278,6 +320,7 @@ export default function BrandVisualGuide({ system, workspace, onBrand, artwork, 
           <RotateCcw size={13} /> Retry photography example
         </button>
       </div>}
+      {photoJob?.status === "complete" && regenerate(PHOTOGRAPHY_INDEX, "photography example")}
       {references.length ? <Slideshow label="Photography examples">{references.map((reference) => {
           const url = urlFor(reference);
           return <figure key={reference.id} id={`byb-reference-${reference.id}`}>
@@ -293,7 +336,13 @@ export default function BrandVisualGuide({ system, workspace, onBrand, artwork, 
     <FigmaReferences projectId={workspace.id} sources={workspace.sources} hidden={hiddenReferences} busy={generating} onAdd={onAddReference} onRemove={onRemoveReference} />
     {design && <>
       <section className="byb-guide-card" id="byb-guide-layout"><h3>Layout</h3>
-        <p className="byb-guide-lead">How a page is built: {columns} columns between two margins, with the headline and the image each taking a share of them.</p>
+        <p className="byb-guide-lead">Applies to anything laid out with the brand: posts, ads, web pages, slides, print. Every piece sits on the same {columns} columns, so headlines and images line up from one piece to the next.</p>
+        {example && <figure className="byb-layout-example">
+          <Study layout={example.application.layout} dark={example.dark} logo={example.logo} name={system.name} headline={example.application.headline} copy={example.application.copy}
+            image={example.url} alt={example.reference?.name} grid={showGrid ? columns : 0} />
+          <figcaption><span><b>Example</b> {example.application.format}{showGrid ? ` · the tinted bands are the ${columns} columns` : ""}</span>
+            <button type="button" className="byb-outline" aria-pressed={showGrid} onClick={() => setShowGrid(!showGrid)}>{showGrid ? "Hide the grid" : "Show the grid"}</button></figcaption>
+        </figure>}
         <figure className="byb-layout-figure">
           <div className="byb-layout-page" aria-hidden="true">
             <div className="byb-layout-columns">{Array.from({ length: columns }, (_, i) => <span key={i}>{columns <= 12 ? i + 1 : ""}</span>)}</div>
@@ -307,33 +356,32 @@ export default function BrandVisualGuide({ system, workspace, onBrand, artwork, 
         <Rules {...editing} entries={[[proposedSpec.test(design.composition.grid) ? "Layout settings to test" : "Grid", design.composition.grid, "design.composition.grid"], ["Spacing", design.composition.spacing, "design.composition.spacing"], ["Hierarchy", design.composition.hierarchy, "design.composition.hierarchy"], ["Graphic elements", design.composition.graphics, "design.composition.graphics"]]} />
       </section>
       <section className="byb-guide-card" id="byb-guide-motion"><h3>Motion</h3>
-        <p className="byb-guide-lead">How the brand moves, shown as a storyboard: read the frames left to right.</p>
-        {storyboardImage && <figure className="byb-storyboard-image"><img src={storyboardImage} alt="Generated storyboard of the brand transition" loading="lazy" /><figcaption>Generated storyboard · illustrative</figcaption></figure>}
+        <p className="byb-guide-lead">Applies to anything that moves: video, reels, animated ads, page transitions. The example plays the brand's transition on a real piece; the storyboard below breaks it into frames.</p>
+        {example && <figure className="byb-layout-example">
+          <Study key={plays} playing layout={example.application.layout} dark={example.dark} logo={example.logo} name={system.name} headline={example.application.headline} copy={example.application.copy}
+            image={example.url} alt={example.reference?.name} />
+          <figcaption><span><b>Example</b> {example.application.format} · illustrative animation</span>
+            <button type="button" className="byb-outline" onClick={() => setPlays(plays + 1)}><RotateCcw size={13} /> Play again</button></figcaption>
+        </figure>}
+        {storyboardImage && <figure className="byb-storyboard-image"><img src={storyboardImage} alt="Generated storyboard of the brand transition" loading="lazy" /><figcaption>Generated storyboard · illustrative {regenerate(STORYBOARD_INDEX, "storyboard")}</figcaption></figure>}
         {storyboardJob && ["approved", "running"].includes(storyboardJob.status) && <p role="status">Drawing the storyboard…</p>}
         {storyboardJob?.status === "failed" && <div className="byb-study-tools"><p role="status">{storyboardJob.error || "The storyboard could not be drawn."}</p>
           <button type="button" className="byb-outline" disabled={generating} onClick={() => void onGenerate(STORYBOARD_INDEX, "png")}><RotateCcw size={13} /> Retry storyboard</button></div>}
         <ol className="byb-storyboard">{storyboardFrames(design.motion.transition).map((step, index, steps) => <li key={index}>
-          <div className="byb-storyboard-frame" aria-hidden="true" style={{ "--frame-progress": steps.length > 1 ? index / (steps.length - 1) : 1 } as CSSProperties}><span /><span /></div>
+          <div className="byb-storyboard-frame" aria-hidden="true" style={{ "--frame-progress": steps.length > 1 ? index / (steps.length - 1) : 1, ...(example?.url ? { "--frame-image": `url("${example.url}")` } : {}) } as CSSProperties}><span /><span /></div>
           <strong>Frame {index + 1}</strong><p>{step}</p></li>)}</ol>
         <Rules {...editing} entries={[[proposedSpec.test(design.motion.timing) ? "Timing to test" : "Timing", design.motion.timing, "design.motion.timing"], ["Transition", design.motion.transition, "design.motion.transition"], ["Avoid", design.motion.avoid, "design.motion.avoid"]]} />
       </section>
       <section className="byb-guide-card" id="byb-guide-applications"><h3>Application studies</h3>
         <div className="byb-application-grid">{design.applications.map((application, index) => {
-          const reference = artwork?.applicationImages[index] || references.find(({ id }) => id === application.referenceId);
-          const url = reference && urlFor(reference);
-          const dark = application.layout === "poster" && Boolean(darkLogo);
-          const logo = dark ? darkLogo : lightLogo;
+          const { reference, url, dark, logo } = studies[index];
           return <figure key={application.format}>
-            <div className={`byb-guide-study byb-guide-study--${application.layout}${dark ? " byb-guide-study--dark" : ""}`}>
-              <div className="byb-guide-study-mark">{logo ? <img src={logo.url} alt={logo.name} /> : <span>{system.name}</span>}</div>
-              <div className="byb-guide-study-copy"><strong>{application.headline}</strong><p>{application.copy}</p></div>
-              {url ? <img className="byb-guide-study-photo" src={url} alt={reference?.name} loading="lazy" referrerPolicy="no-referrer" />
-                : <div className="byb-guide-study-photo byb-guide-study-art" aria-hidden="true"><span /><span /></div>}
-            </div>
+            <Study layout={application.layout} dark={dark} logo={logo} name={system.name} headline={application.headline} copy={application.copy} image={url} alt={reference?.name} />
             <figcaption><strong>{application.format}</strong>{!url && !reference && <small>Placeholder artwork</small>}
               <Editable path={`design.applications.${index}.rule`} value={application.rule} label="Rule" onSave={onEdit} busy={generating} />
               <Editable hideValue path={`design.applications.${index}.headline`} value={application.headline} label="Headline" onSave={onEdit} busy={generating} />
               <Editable hideValue path={`design.applications.${index}.copy`} value={application.copy} label="Copy" onSave={onEdit} busy={generating} />
+              {reference?.source === "generated" && regenerate(index, "image")}
               {reference && <a href={`#byb-reference-${reference.id}`}>{reference.source === "generated" ? "Generated artwork" : "View the image reference"}</a>}
               {generated.some((item) => item.index === index) && <div className="byb-study-tools">{generated.filter((item) => item.index === index).map(({ format, job }) => {
                 const label = format === "svg" ? "SVG" : "image";
@@ -355,5 +403,5 @@ export default function BrandVisualGuide({ system, workspace, onBrand, artwork, 
         return <li key={check}><Editable path={`checks.${index}`} value={check} label="Question" onSave={onEdit} busy={generating}><span>{check}</span></Editable>
           {answer && <p className="byb-check-answer"><b>Answered at approval</b> {answer}</p>}</li>;
       })}</ul></section>
-  </div>;
+  </Lightbox>;
 }

@@ -510,9 +510,18 @@ Use the supplied design materials for visual facts, and keep the actual palette 
   "studio.logoConcept": { group: "Brand Builder", label: "Logo Concept", template: `Create a single original vector logo concept for this brand. [[conceptDirection]] Use a transparent canvas, clean vector paths and the approved palette. Make the artwork flat and self-contained. No mockup, extra copy, watermark, external resources or bitmap content.
 [[brandDetails]]` },
   "studio.vectorDirection": { group: "Brand Builder", label: "Vector study direction", template: "Deliver clean, scalable vector forms and editable paths. Use a strong silhouette and a disciplined palette." },
-  "studio.rasterDirection": { group: "Brand Builder", label: "Image study direction", template: "Produce a polished [[format]] according to the visual direction. If an uploaded image is supplied, use its relevant subject, light and treatment as reference." },
-  "studio.artwork": { group: "Brand Builder", label: "Artwork", template: `Create original artwork for this brand's design study. The application will place the logo and typography around your work. Leave the artwork free of logos, words and watermarks. Use the given palette and composition direction. Treat these details as the art brief; do not depict imagined clients, partnerships or product features as real.
+  "studio.rasterDirection": { group: "Brand Builder", label: "Image study direction", template: `Make one [[format]] an art director would be proud to sign: a picture with a point of view, not a stock image.
+- One idea, one focal subject. Find a single concrete moment that makes the brand idea felt, and show it. Do not illustrate the brief literally or list its parts.
+- Compose on purpose: an off-centre subject, a clear foreground and background, real depth, and calm space where a headline could sit.
+- Light it like a film still: one motivated light source with a clear direction, shaped shadows, and a time of day you can feel.
+- Make it tactile: real materials, texture, atmosphere, natural skin and fabric, small imperfect details. For a photo-style image, a believable lens and depth of field. For an illustration, one distinct, consistent medium and hand.
+- Use the brand palette as the colour grade and as accents inside the scene, never as flat fills or tinted overlays.
+- Fill the whole frame edge to edge with the picture itself. No borders, mats, cards, split panels, collages, page or screen mockups, unless the subject below explicitly asks for a side-by-side.
+- Avoid the generic AI look: glossy plastic surfaces, symmetrical centred staging, empty smiles, clutter, oversaturation, fake lens flares.
+If an uploaded image is supplied, keep its subject, light and treatment as the reference.` },
+  "studio.artwork": { group: "Brand Builder", label: "Artwork", template: `Create original artwork for this brand's design study. The application places the logo and typography around your work, so leave the artwork free of logos, words, captions and watermarks. Treat the details below as an art brief to interpret; do not depict imagined clients, partnerships or product features as real.
 [[mediaDirection]]
+Art brief:
 [[brandDetails]]` },
   "media.svg": { group: "Media", label: "Editable SVG instructions", template: `Return a standalone SVG with a viewBox, editable shapes and paths. Omit prose, scripts, external assets and embedded images.` },
   "media.video": { group: "Media", label: "Video production instructions", template: `[[job]]

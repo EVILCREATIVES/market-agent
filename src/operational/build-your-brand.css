@@ -230,7 +230,8 @@
 .byb-grid-figure { margin: 0 0 14px; }
 /* In-place editing of a written entry. */
 .byb-entry-edit { display: grid; gap: 10px; margin: 8px 0; padding: 12px; border: 1px solid var(--byb-line); border-radius: 8px; background: #fff; color: var(--byb-text); text-align: left; }
-.byb-entry-edit-button { display: inline-flex; align-items: center; gap: 4px; margin-top: 4px; padding-block: 2px; font-size: 12px; opacity: .75; }
+/* The link sits on its own line under the entry, so it never stretches the last line of text. */
+.byb-entry-edit-button { display: flex; align-items: center; gap: 4px; width: fit-content; min-height: 0; margin-top: 3px; padding: 0; font-size: 12px; line-height: 1.4; opacity: .75; }
 .byb-entry-edit-button:hover, .byb-entry-edit-button:focus-visible { opacity: 1; }
 .byb-reading-mode .byb-entry-edit-button { display: none; }
 .byb-reference-empty { display: grid; place-items: center; aspect-ratio: 4 / 3; background: #efeee9; color: var(--byb-muted); font-size: 12px; }
@@ -256,6 +257,8 @@
 .byb-storyboard strong { display: block; margin-top: 7px; font-size: 12px; }
 .byb-storyboard p { margin: 2px 0 0; color: var(--byb-muted); font-size: 13px; }
 .byb-storyboard-frame { display: grid; grid-template-columns: 1fr 1fr; gap: 6%; aspect-ratio: 16 / 10; padding: 9%; border: 1px solid var(--byb-line); background: var(--byb-paper); }
+.byb-storyboard-frame { background-image: linear-gradient(color-mix(in srgb, var(--byb-paper), transparent calc(var(--frame-progress) * 100%)), color-mix(in srgb, var(--byb-paper), transparent calc(var(--frame-progress) * 100%))), var(--frame-image, none); background-size: cover; background-position: center; }
+.byb-storyboard-frame[style*="--frame-image"] span { visibility: hidden; }
 .byb-storyboard-frame span { background: color-mix(in srgb, var(--byb-ink), transparent 70%); opacity: clamp(.12, calc(.12 + var(--frame-progress) * 2), 1); }
 .byb-storyboard-frame span + span { background: var(--guide-primary); opacity: clamp(.06, calc(var(--frame-progress) * 2 - .9), 1); transform: translateX(calc((1 - var(--frame-progress)) * 22%)); }
 .byb-storyboard-image { margin: 0 0 14px; }
@@ -392,3 +395,28 @@
 @media (prefers-reduced-motion: reduce) {
   .byb-cube { transition: none; }
 }
+
+/* Worked example for Layout and Motion. */
+.byb-layout-example { margin: 0 0 16px; border: 1px solid var(--byb-line); border-radius: 8px; overflow: hidden; }
+.byb-layout-example figcaption { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 9px 12px; font-size: 12.5px; }
+.byb-guide-study { position: relative; }
+.byb-guide-study-grid { position: absolute; inset: 0 min(var(--guide-margin), 9%); display: grid; grid-template-columns: repeat(var(--guide-columns), minmax(0,1fr)); gap: min(var(--guide-gutter), 4%); pointer-events: none; }
+.byb-guide-study-grid span { background: color-mix(in srgb, var(--guide-primary), transparent 78%); outline: 1px dashed color-mix(in srgb, var(--guide-primary), transparent 35%); }
+.byb-guide-study > :not(.byb-guide-study-grid) { position: relative; }
+@keyframes byb-study-in { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+.byb-guide-study--playing > :not(.byb-guide-study-grid) { animation: byb-study-in 1.1s cubic-bezier(.2,.7,.2,1) both; }
+.byb-guide-study--playing .byb-guide-study-photo { animation-delay: .35s; }
+.byb-guide-study--playing .byb-guide-study-copy { animation-delay: 1.25s; }
+.byb-guide-study--playing .byb-guide-study-mark { animation-delay: 2.1s; }
+@media (prefers-reduced-motion: reduce) { .byb-guide-study--playing > * { animation: none; } }
+.byb-regenerate { display: inline-flex; align-items: center; gap: 4px; padding: 0; min-height: 0; font-size: 12px; }
+/* Click a picture to see it large. */
+.byb-zoomable img:not(button img, a img, .byb-lightbox img) { cursor: zoom-in; }
+.byb-bible-image-box { display: grid; align-items: center; min-width: 0; }
+.byb-bible-poster .byb-bible-image-box { position: absolute; inset: 0; }
+.byb-lightbox { max-width: 96vw; max-height: 96vh; padding: 12px; border: 0; border-radius: 12px; background: #111; cursor: zoom-out; }
+.byb-lightbox[open] { display: grid; gap: 10px; justify-items: center; }
+.byb-lightbox::backdrop { background: rgb(0 0 0 / .8); }
+.byb-lightbox img { display: block; max-width: 92vw; max-height: 84vh; width: auto; height: auto; object-fit: contain; cursor: zoom-out; }
+.byb-bible-editorial .byb-bible-image-box { grid-column: 1; grid-row: 1; }
+@media (max-width: 760px) { .byb-bible-editorial .byb-bible-image-box { grid-column: auto; grid-row: auto; } }
