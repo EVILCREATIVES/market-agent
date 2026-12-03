@@ -2,6 +2,8 @@ const words = (value) => new Set((value || "").toLowerCase().match(/[\p{L}\p{N}]
 const filler = new Set(["brand", "design", "layout", "artwork", "image", "visual", "style", "with", "from", "your", "this", "that", "study"]);
 
 export const PHOTOGRAPHY_INDEX = -1;
+// A generated four-frame storyboard of the brand transition, shown under Layout and motion.
+export const STORYBOARD_INDEX = -5;
 export const LOGO_CONCEPTS = [
   { index: -2, name: "Wordmark", direction: "Create a distinctive lettering treatment of the exact brand name. Use editable vector outlines for the letters." },
   { index: -3, name: "Lettermark", direction: "Build a compact mark from the meaningful initial or initials of the exact brand name. Draw the letters as vector outlines." },

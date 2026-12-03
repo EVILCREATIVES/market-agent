@@ -1,12 +1,13 @@
-import { useEffect, useState, type CSSProperties } from "react";
-import { ArrowUpRight, Download, RotateCcw } from "lucide-react";
+import { Children, useEffect, useRef, useState, type FormEvent, type CSSProperties, type ReactNode } from "react";
+import { ArrowUpRight, ChevronLeft, ChevronRight, Download, Plus, RotateCcw, Trash2 } from "lucide-react";
+import { Editable, type SaveEntry } from "./BrandEditable";
 import { apiFetch } from "../auth";
 import type { BrandReference, BrandSystem, PaletteRole } from "./brand-builder-types";
 import type { ProductWorkspace } from "./types";
-import { colorDirection, contrastRatio, figmaReferences, paletteLabels, proposedSpec, publicationPalette } from "./brand-publication";
+import { colorDirection, contrastRatio, figmaReferences, paletteLabels, proposedSpec, publicationPalette, typeSpecimen } from "./brand-publication";
 import type { ArtworkFormat, BrandArtwork, GeneratedArtwork } from "./brand-artwork";
 import { publicationLogos } from "./brand-publication-logo.mjs";
-import { LOGO_CONCEPTS, PHOTOGRAPHY_INDEX } from "./brand-study-artwork.mjs";
+import { LOGO_CONCEPTS, PHOTOGRAPHY_INDEX, STORYBOARD_INDEX } from "./brand-study-artwork.mjs";
 
 const paletteRoles: Record<PaletteRole, { label: string; key: keyof ProductWorkspace["brand"] }> = {
   primary: { label: "Primary", key: "primaryColor" },
@@ -67,37 +68,98 @@ export function useSpecimenFonts(system: BrandSystem, brand: ProductWorkspace["b
   return families;
 }
 
-function Rules({ entries }: { entries: [string, string][] }) {
-  return <dl className="byb-spec-rules">{entries.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>;
+type Editing = { onEdit?: SaveEntry; busy?: boolean };
+
+// Each rule is [label, text, path]. With a path and `onEdit`, the rule can be corrected in place.
+function Rules({ entries, onEdit, busy }: { entries: [string, string, string?][] } & Editing) {
+  return <dl className="byb-spec-rules">{entries.map(([label, value, path]) => <div key={label}><dt>{label}</dt>
+    <dd>{path ? <Editable path={path} value={value} label={label} onSave={onEdit} busy={busy}>{value}</Editable> : value}</dd></div>)}</dl>;
 }
 
-function DeckPreviews({ projectId, sources }: Pick<ProductWorkspace, "sources"> & { projectId: string }) {
-  const [previews, setPreviews] = useState<{ label: string; url: string; image: string }[]>([]);
+// The motion rule as numbered storyboard frames: one frame per step of the transition.
+function storyboardFrames(transition: string) {
+  const steps = transition.split(/(?<=[.;!?])\s+|,\s*(?:and\s+)?then\s+|\s+then\s+|\s*→\s*/i)
+    .map((step) => step.trim().replace(/[.;,]+$/, "")).filter((step) => step.length > 3);
+  return steps.slice(0, 5).map((step) => step[0].toUpperCase() + step.slice(1));
+}
+
+// One image at a time, moved with the buttons, a swipe or the arrow keys. The track is a native
+// scroller, so links to a single image (#byb-reference-…) still land on it.
+function Slideshow({ label, children }: { label: string; children: ReactNode }) {
+  const track = useRef<HTMLDivElement>(null);
+  const [current, setCurrent] = useState(0);
+  const count = Children.count(children);
+  const go = (index: number) => {
+    const element = track.current;
+    if (element) element.scrollTo({ left: Math.max(0, Math.min(count - 1, index)) * element.clientWidth, behavior: "smooth" });
+  };
+  return <div className="byb-slides" role="group" aria-roledescription="carousel" aria-label={label}>
+    <div className="byb-slides-track" ref={track} tabIndex={0}
+      onScroll={(event) => setCurrent(Math.round(event.currentTarget.scrollLeft / Math.max(1, event.currentTarget.clientWidth)))}
+      onKeyDown={(event) => { if (event.key === "ArrowRight") { event.preventDefault(); go(current + 1); } else if (event.key === "ArrowLeft") { event.preventDefault(); go(current - 1); } }}>
+      {children}
+    </div>
+    {count > 1 && <div className="byb-slides-nav">
+      <button type="button" className="byb-outline" aria-label="Previous image" disabled={current === 0} onClick={() => go(current - 1)}><ChevronLeft size={15} /></button>
+      <span aria-live="polite">{current + 1} / {count}</span>
+      <button type="button" className="byb-outline" aria-label="Next image" disabled={current >= count - 1} onClick={() => go(current + 1)}><ChevronRight size={15} /></button>
+    </div>}
+  </div>;
+}
+
+function FigmaReferences({ projectId, sources, hidden, busy, onAdd, onRemove }: Pick<ProductWorkspace, "sources"> & {
+  projectId: string; hidden: string[]; busy?: boolean;
+  onAdd?: (url: string, label: string) => Promise<unknown>; onRemove?: (url: string) => Promise<unknown>;
+}) {
+  const [previews, setPreviews] = useState<Record<string, string>>({});
+  const [adding, setAdding] = useState(false);
+  const [link, setLink] = useState("");
+  const [name, setName] = useState("");
+  const shown = figmaReferences(sources, hidden);
+  const key = shown.map(({ id, url }) => id + url).join("|");
   useEffect(() => {
     const controller = new AbortController();
     const urls: string[] = [];
-    setPreviews([]);
-    void Promise.all(figmaReferences(sources).map(async ({ id, label, url }) => {
-      try {
-        const path = `/api/brand-builder?projectId=${encodeURIComponent(projectId)}&mode=pdf-image&asset=${encodeURIComponent(id)}`;
-        const response = await apiFetch(path, { signal: controller.signal });
+    setPreviews({});
+    for (const { id, url } of shown) {
+      const path = `/api/brand-builder?projectId=${encodeURIComponent(projectId)}&mode=pdf-image&asset=${encodeURIComponent(id)}`;
+      void apiFetch(path, { signal: controller.signal }).then(async (response) => {
         if (!response.ok) return;
         const blob = await response.blob();
         if (controller.signal.aborted || !blob.type.startsWith("image/")) return;
         const image = URL.createObjectURL(blob);
         urls.push(image);
-        return { label, url, image };
-      } catch { return; }
-    })).then((found) => { if (!controller.signal.aborted) setPreviews(found.filter((item) => item !== undefined)); });
+        setPreviews((current) => ({ ...current, [url]: image }));
+      }).catch(() => undefined);
+    }
     return () => { controller.abort(); urls.forEach((url) => URL.revokeObjectURL(url)); };
-  }, [projectId, sources]);
-  return previews.length > 0 ? <section className="byb-guide-card"><h3>Figma references</h3><div className="byb-reference-grid">
-    {previews.map(({ label, image, url }) => <figure key={url}><img src={image} alt={label} loading="lazy" />
-      <figcaption><a href={url} target="_blank" rel="noreferrer">{label} <ArrowUpRight size={13} /></a></figcaption></figure>)}
-  </div></section> : null;
+  }, [projectId, key]);
+  const add = async (event: FormEvent) => {
+    event.preventDefault();
+    if (onAdd && await onAdd(link.trim(), name.trim())) { setLink(""); setName(""); setAdding(false); }
+  };
+  if (!shown.length && !onAdd) return null;
+  return <section className="byb-guide-card" id="byb-guide-figma"><h3>Figma references</h3>
+    {shown.length ? <div className="byb-reference-grid">
+      {shown.map(({ label, url }) => <figure key={url}>
+        {previews[url] ? <img src={previews[url]} alt={label} loading="lazy" /> : <div className="byb-reference-empty">Preview unavailable</div>}
+        <figcaption><a href={url} target="_blank" rel="noreferrer">{label} <ArrowUpRight size={13} /></a>
+          {onRemove && <button type="button" className="byb-textlink" disabled={busy} onClick={() => void onRemove(url)}><Trash2 size={12} /> Remove</button>}</figcaption></figure>)}
+    </div> : <p>No Figma references yet. Add a file or frame the brand should follow.</p>}
+    {onAdd && (adding ? <form className="byb-entry-edit" onSubmit={(event) => void add(event)}>
+      <label className="byb-field"><span>Figma link</span><input type="url" autoFocus required value={link} onChange={(event) => setLink(event.target.value)} placeholder="https://www.figma.com/design/…" /></label>
+      <label className="byb-field"><span>Name · optional</span><input value={name} maxLength={120} onChange={(event) => setName(event.target.value)} /></label>
+      <div className="byb-actions"><button className="byb-primary" disabled={busy}>Add reference</button><button type="button" className="byb-outline" onClick={() => setAdding(false)}>Cancel</button></div>
+    </form> : <button type="button" className="byb-outline byb-reference-add" disabled={busy} onClick={() => setAdding(true)}><Plus size={14} /> Add a Figma reference</button>)}
+  </section>;
 }
 
-export default function BrandVisualGuide({ system, workspace, onBrand, artwork, urlFor, generated, generating, artworkStatus, onGenerate, onAdoptLogo }: {
+export default function BrandVisualGuide({ system, workspace, onBrand, artwork, urlFor, generated, generating, artworkStatus, onGenerate, onAdoptLogo, onEdit, hiddenReferences = [], onAddReference, onRemoveReference, answers = [] }: {
+  /** Saves a corrected entry. Left out, the guide is read-only. */
+  onEdit?: SaveEntry; hiddenReferences?: string[];
+  onAddReference?: (url: string, label: string) => Promise<unknown>; onRemoveReference?: (url: string) => Promise<unknown>;
+  /** Answers given to the "Before it goes out" questions when this version was approved. */
+  answers?: { question: string; answer: string }[];
   system: BrandSystem; workspace: ProductWorkspace; onBrand: () => void; artwork?: BrandArtwork;
   urlFor: (reference: BrandReference) => string | undefined; generated: GeneratedArtwork[]; generating: boolean;
   artworkStatus: string;
@@ -117,6 +179,9 @@ export default function BrandVisualGuide({ system, workspace, onBrand, artwork, 
   const lightLogo = logos.find((logo) => logo.usage === "light") || mainLogo;
   const darkLogo = logos.find((logo) => logo.usage === "dark");
   const photoJob = generated.find(({ index }) => index === PHOTOGRAPHY_INDEX)?.job;
+  const storyboardJob = generated.filter(({ index }) => index === STORYBOARD_INDEX).sort((a, b) => b.job.updatedAt.localeCompare(a.job.updatedAt))[0]?.job;
+  const storyboardImage = storyboardJob?.status === "complete" && storyboardJob.assetUrl.startsWith("/api/media-asset?") ? storyboardJob.assetUrl : "";
+  const editing = { onEdit, busy: generating };
   const savedPalette = (Object.entries(paletteRoles) as [PaletteRole, typeof paletteRoles[PaletteRole]][])
     .flatMap(([role, { key }]) => {
       const value = brand[key];
@@ -141,13 +206,13 @@ export default function BrandVisualGuide({ system, workspace, onBrand, artwork, 
   } as CSSProperties;
   return <div className={`byb-guidelines byb-type-${system.theme.typeStyle}`} style={appearance}>
     <header className="byb-guide-hero">
-      <div><h2>{design?.style || "Visual guidelines"}</h2><p>{design?.rationale || system.theme.direction}</p></div>
+      <div><h2>{design?.style || "Visual guidelines"}</h2>{design?.rationale ? <Editable path="design.rationale" value={design.rationale} label="Direction" {...{ onSave: onEdit, busy: generating }} /> : <p>{system.theme.direction}</p>}</div>
       {lightLogo && <img className="byb-guide-logo" src={lightLogo.url} alt={lightLogo.name} />}
     </header>
     {artworkStatus && <p className="byb-alert" role="status">{artworkStatus}</p>}
     {design && <nav className="byb-guide-index" aria-label="Visual guideline sections">
       <a href="#byb-guide-logo">Logo</a><a href="#byb-guide-palette">Color</a><a href="#byb-guide-type">Type</a>
-      <a href="#byb-guide-photo">Photography</a><a href="#byb-guide-layout">Layout & motion</a><a href="#byb-guide-applications">Applications</a>
+      <a href="#byb-guide-photo">Photography</a><a href="#byb-guide-layout">Layout</a><a href="#byb-guide-motion">Motion</a><a href="#byb-guide-applications">Applications</a>
     </nav>}
     <section className="byb-guide-card" id="byb-guide-logo"><h3>Logo and variants</h3>
       {logos.length ? <div className="byb-logo-grid">{logos.map((logo) => <figure key={logo.id}>
@@ -176,12 +241,16 @@ export default function BrandVisualGuide({ system, workspace, onBrand, artwork, 
           </figure>;
         })}</div>
       </>}
-      {design ? <Rules entries={[["Clear space", design.logo.clearSpace], [proposedSpec.test(design.logo.minimumSize) ? "Minimum size to test" : "Minimum size", design.logo.minimumSize], ["Placement", design.logo.placement], ["Backgrounds", design.logo.background], ["Misuse", design.logo.misuse]]} /> : <p>{system.guidelines.logo}</p>}
+      {design ? <Rules {...editing} entries={[["Clear space", design.logo.clearSpace, "design.logo.clearSpace"], [proposedSpec.test(design.logo.minimumSize) ? "Minimum size to test" : "Minimum size", design.logo.minimumSize, "design.logo.minimumSize"], ["Placement", design.logo.placement, "design.logo.placement"], ["Backgrounds", design.logo.background, "design.logo.background"], ["Misuse", design.logo.misuse, "design.logo.misuse"]]} /> : <p>{system.guidelines.logo}</p>}
       <button className="byb-textlink" onClick={onBrand}>Open project Brand <ArrowUpRight size={14} /></button>
     </section>
     <section className="byb-guide-card" id="byb-guide-palette"><h3>Color</h3>
       <div className="byb-palette">{palette.map((entry) => <figure key={entry.role}>
-        <div style={{ backgroundColor: entry.value }} /><figcaption><strong>{paletteLabels[entry.role]}</strong><code>{entry.value.toUpperCase()}</code><small>{paletteStatus[entry.origin]}</small>{entry.use && <p>{colorDirection(entry, paper, ink)}</p>}</figcaption>
+        <div style={{ backgroundColor: entry.value }} /><figcaption><strong>{paletteLabels[entry.role]}</strong><code>{entry.value.toUpperCase()}</code><small>{paletteStatus[entry.origin]}</small>{entry.use && (() => {
+          const index = design?.palette.findIndex(({ role, use }) => role === entry.role && use === entry.use) ?? -1;
+          return index < 0 ? <p>{colorDirection(entry, paper, ink)}</p>
+            : <Editable path={`design.palette.${index}.use`} value={entry.use} label={`${paletteLabels[entry.role]} use`} onSave={onEdit} busy={generating}><p>{colorDirection(entry, paper, ink)}</p></Editable>;
+        })()}</figcaption>
       </figure>)}</div>
       {!design && <p>{system.guidelines.palette}</p>}
       <details className="byb-contrast"><summary>Text contrast</summary><p>Use foreground and background pairs with a ratio of 4.5:1 or higher for ordinary text.</p>
@@ -193,14 +262,14 @@ export default function BrandVisualGuide({ system, workspace, onBrand, artwork, 
       {colors.ink !== ink && <p>Specimen text uses {ink.toUpperCase()} for readability on {paper.toUpperCase()}.</p>}
     </section>
     <section className="byb-guide-card" id="byb-guide-type"><h3>Typography</h3>
-      {design ? <div className="byb-type-scale">{design.typography.map(({ role, family, origin, size, weight, lineHeight, use }) =>
-        <figure key={role}><figcaption><strong>{role} · {family}</strong><span>{origin === "proposed" ? "Proposed typeface" : "Source typeface"}{size && weight && lineHeight ? ` · Sample settings ${size} px / ${weight} / ${lineHeight}` : ""}</span><p>{use}</p></figcaption>
-          {fontFamilies[role] ? <p className="byb-type-sample" style={{ fontFamily: fontFamilies[role], fontSize: size, fontWeight: weight, lineHeight }}>{role === "Display" ? system.idea : system.name}</p>
+      {design ? <div className="byb-type-scale">{design.typography.map(({ role, family, origin, size, weight, lineHeight, use }, typeIndex) =>
+        <figure key={role}><figcaption><strong>{role} · {family}</strong><span>{origin === "proposed" ? "Proposed typeface" : "Source typeface"}{size && weight && lineHeight ? ` · Sample settings ${size} px / ${weight} / ${lineHeight}` : ""}</span><Editable path={`design.typography.${typeIndex}.use`} value={use} label={`${role} use`} onSave={onEdit} busy={generating} /></figcaption>
+          {fontFamilies[role] ? <p className="byb-type-sample" style={{ fontFamily: fontFamilies[role], fontSize: size, fontWeight: weight, lineHeight }}>{typeSpecimen(role, system)}</p>
             : <small>Exact font preview unavailable</small>}</figure>)}</div> : <p>{system.guidelines.type}</p>}
     </section>
     <section className="byb-guide-card" id="byb-guide-photo"><h3>Photography and imagery</h3>
       {design ? <>
-        <Rules entries={[["Subject", design.photography.subject], ["Lighting", design.photography.lighting], ["Framing", design.photography.framing], ["Treatment", design.photography.treatment], ["Avoid", design.photography.avoid]]} />
+        <Rules {...editing} entries={[["Subject", design.photography.subject, "design.photography.subject"], ["Lighting", design.photography.lighting, "design.photography.lighting"], ["Framing", design.photography.framing, "design.photography.framing"], ["Treatment", design.photography.treatment, "design.photography.treatment"], ["Avoid", design.photography.avoid, "design.photography.avoid"]]} />
       </> : <p>{system.guidelines.imagery}</p>}
       {photoJob && ["approved", "running"].includes(photoJob.status) && <p role="status">Generating a photography example…</p>}
       {photoJob?.status === "failed" && <div className="byb-study-tools">
@@ -209,20 +278,44 @@ export default function BrandVisualGuide({ system, workspace, onBrand, artwork, 
           <RotateCcw size={13} /> Retry photography example
         </button>
       </div>}
-      {references.length ? <div className="byb-reference-grid">{references.map((reference) => {
+      {references.length ? <Slideshow label="Photography examples">{references.map((reference) => {
           const url = urlFor(reference);
           return <figure key={reference.id} id={`byb-reference-${reference.id}`}>
             {url && <img src={url} alt={reference.name} loading="lazy" referrerPolicy="no-referrer" />}
-            <figcaption><strong>{reference.name}</strong><p>{reference.observation}</p></figcaption>
+            <figcaption><strong>{reference.name}</strong>{(() => {
+              const index = design?.references.findIndex(({ id }) => id === reference.id) ?? -1;
+              return index < 0 ? <p>{reference.observation}</p>
+                : <Editable path={`design.references.${index}.observation`} value={reference.observation} label="Image note" onSave={onEdit} busy={generating} />;
+            })()}</figcaption>
           </figure>;
-        })}</div> : null}
+        })}</Slideshow> : null}
     </section>
-    <DeckPreviews projectId={workspace.id} sources={workspace.sources} />
+    <FigmaReferences projectId={workspace.id} sources={workspace.sources} hidden={hiddenReferences} busy={generating} onAdd={onAddReference} onRemove={onRemoveReference} />
     {design && <>
-      <section className="byb-guide-card" id="byb-guide-layout"><h3>Layout and motion</h3>
-        <figure className="byb-grid-figure"><div className="byb-grid-specimen" aria-hidden="true">{Array.from({ length: columns }, (_, i) => <span key={i} />)}</div>
-          <figcaption>{columns}-column layout study · prototype geometry</figcaption></figure>
-        <Rules entries={[[proposedSpec.test(design.composition.grid) ? "Layout settings to test" : "Grid", design.composition.grid], ["Spacing", design.composition.spacing], ["Hierarchy", design.composition.hierarchy], ["Graphic elements", design.composition.graphics], [proposedSpec.test(design.motion.timing) ? "Motion timing to test" : "Motion timing", design.motion.timing], ["Transitions", design.motion.transition], ["Motion to avoid", design.motion.avoid]]} />
+      <section className="byb-guide-card" id="byb-guide-layout"><h3>Layout</h3>
+        <p className="byb-guide-lead">How a page is built: {columns} columns between two margins, with the headline and the image each taking a share of them.</p>
+        <figure className="byb-layout-figure">
+          <div className="byb-layout-page" aria-hidden="true">
+            <div className="byb-layout-columns">{Array.from({ length: columns }, (_, i) => <span key={i}>{columns <= 12 ? i + 1 : ""}</span>)}</div>
+            <div className="byb-layout-blocks">
+              <div className="byb-layout-copy"><b>Headline</b><i /><i /><i /><small>{titleColumns} of {columns} columns</small></div>
+              <div className="byb-layout-image"><small>Image · {columns - titleColumns} of {columns} columns</small></div>
+            </div>
+          </div>
+          <figcaption><span><b>Margin</b> {design.composition.margin || 18} px each side</span><span><b>Gutter</b> {design.composition.gutter || 12} px between columns</span><span><b>Columns</b> {columns}</span><small>Prototype measurements. Test them on real layouts before fixing them.</small></figcaption>
+        </figure>
+        <Rules {...editing} entries={[[proposedSpec.test(design.composition.grid) ? "Layout settings to test" : "Grid", design.composition.grid, "design.composition.grid"], ["Spacing", design.composition.spacing, "design.composition.spacing"], ["Hierarchy", design.composition.hierarchy, "design.composition.hierarchy"], ["Graphic elements", design.composition.graphics, "design.composition.graphics"]]} />
+      </section>
+      <section className="byb-guide-card" id="byb-guide-motion"><h3>Motion</h3>
+        <p className="byb-guide-lead">How the brand moves, shown as a storyboard: read the frames left to right.</p>
+        {storyboardImage && <figure className="byb-storyboard-image"><img src={storyboardImage} alt="Generated storyboard of the brand transition" loading="lazy" /><figcaption>Generated storyboard · illustrative</figcaption></figure>}
+        {storyboardJob && ["approved", "running"].includes(storyboardJob.status) && <p role="status">Drawing the storyboard…</p>}
+        {storyboardJob?.status === "failed" && <div className="byb-study-tools"><p role="status">{storyboardJob.error || "The storyboard could not be drawn."}</p>
+          <button type="button" className="byb-outline" disabled={generating} onClick={() => void onGenerate(STORYBOARD_INDEX, "png")}><RotateCcw size={13} /> Retry storyboard</button></div>}
+        <ol className="byb-storyboard">{storyboardFrames(design.motion.transition).map((step, index, steps) => <li key={index}>
+          <div className="byb-storyboard-frame" aria-hidden="true" style={{ "--frame-progress": steps.length > 1 ? index / (steps.length - 1) : 1 } as CSSProperties}><span /><span /></div>
+          <strong>Frame {index + 1}</strong><p>{step}</p></li>)}</ol>
+        <Rules {...editing} entries={[[proposedSpec.test(design.motion.timing) ? "Timing to test" : "Timing", design.motion.timing, "design.motion.timing"], ["Transition", design.motion.transition, "design.motion.transition"], ["Avoid", design.motion.avoid, "design.motion.avoid"]]} />
       </section>
       <section className="byb-guide-card" id="byb-guide-applications"><h3>Application studies</h3>
         <div className="byb-application-grid">{design.applications.map((application, index) => {
@@ -238,7 +331,10 @@ export default function BrandVisualGuide({ system, workspace, onBrand, artwork, 
                 : <div className="byb-guide-study-photo byb-guide-study-art" aria-hidden="true"><span /><span /></div>}
             </div>
             <figcaption><strong>{application.format}</strong>{!url && !reference && <small>Placeholder artwork</small>}
-              <p>{application.rule}</p>{reference && <a href={`#byb-reference-${reference.id}`}>{reference.source === "generated" ? "Generated artwork" : "View the image reference"}</a>}
+              <Editable path={`design.applications.${index}.rule`} value={application.rule} label="Rule" onSave={onEdit} busy={generating} />
+              <Editable hideValue path={`design.applications.${index}.headline`} value={application.headline} label="Headline" onSave={onEdit} busy={generating} />
+              <Editable hideValue path={`design.applications.${index}.copy`} value={application.copy} label="Copy" onSave={onEdit} busy={generating} />
+              {reference && <a href={`#byb-reference-${reference.id}`}>{reference.source === "generated" ? "Generated artwork" : "View the image reference"}</a>}
               {generated.some((item) => item.index === index) && <div className="byb-study-tools">{generated.filter((item) => item.index === index).map(({ format, job }) => {
                 const label = format === "svg" ? "SVG" : "image";
                 if (job.status === "complete" && job.assetUrl) return <a key={format} className="byb-outline" href={job.assetUrl} download={`${application.format}.${artworkExtensions[job.mimeType] || format}`}><Download size={13} /> Download {label}</a>;
@@ -253,6 +349,11 @@ export default function BrandVisualGuide({ system, workspace, onBrand, artwork, 
         })}</div>
       </section>
     </>}
-    <section className="byb-guide-card"><h3>Before it goes out</h3><ul>{system.checks.map((check) => <li key={check}>{check}</li>)}</ul></section>
+    <section className="byb-guide-card" id="byb-guide-checks"><h3>Before it goes out</h3>
+      <ul className="byb-checks">{system.checks.map((check, index) => {
+        const answer = answers.find(({ question }) => question === check)?.answer;
+        return <li key={check}><Editable path={`checks.${index}`} value={check} label="Question" onSave={onEdit} busy={generating}><span>{check}</span></Editable>
+          {answer && <p className="byb-check-answer"><b>Answered at approval</b> {answer}</p>}</li>;
+      })}</ul></section>
   </div>;
 }

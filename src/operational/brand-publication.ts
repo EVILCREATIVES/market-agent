@@ -64,12 +64,13 @@ export function faceTitle(face: BrandFace, axis: BrandDiscovery["axis"], system:
 
 export const proposedSpec = /\b(?:\d+(?:\.\d+)?\s*(?:px|pt|mm|cm|ms|sec(?:onds?)?|rem|em|in(?:ches)?)\b|\d+\s*(?:[-–]\s*)?columns?\b)/i;
 
-export function figmaReferences(sources: ProductSource[]) {
+// Figma links among the project's sources, minus the ones removed from the guidelines.
+export function figmaReferences(sources: ProductSource[], hidden: string[] = []) {
   return sources.flatMap((source, index) => {
     const url = brandSourceUrl(source.url);
-    if (!url || !/(^|\.)figma\.com$/i.test(new URL(url).hostname)) return [];
+    if (!url || hidden.includes(url) || !/(^|\.)figma\.com$/i.test(new URL(url).hostname)) return [];
     return [{ id: "source:" + index, label: source.label || "Figma preview", url }];
-  }).slice(0, 2);
+  }).slice(0, 6);
 }
 
 type PaletteEntry = BrandVisualSystem["palette"][number];
@@ -104,4 +105,14 @@ export function bibleChapterCopy(id: string, value: string, palette: PaletteEntr
   const colors = Object.fromEntries(palette.map(({ role, value }) => [role, value]));
   return copy.replace(/\b(ink|paper|accent|primary|secondary)(\s+(?:is\s+)?|\s*:\s*|\s*\()#([\da-f]{6})\b/gi,
     (match, role: string, separator: string) => colors[role.toLowerCase()] ? role + separator + colors[role.toLowerCase()].toUpperCase() : match);
+}
+
+// Sample text for a type specimen: real brand copy in sentence case, so each role is shown doing its job.
+// The brand name alone reads as a second logo and hides the lowercase letters.
+export function typeSpecimen(role: string, system: BrandSystem) {
+  const sentence = (value?: string) => value?.trim().match(/^.+?[.!?](?=\s|$)/)?.[0] || value?.trim() || "";
+  const headline = system.messaging?.primary || system.idea;
+  if (role === "Display") return headline;
+  if (role === "Caption") return sentence(system.manifesto) || sentence(system.mission) || headline;
+  return system.mission?.trim() || sentence(system.manifesto) || headline;
 }

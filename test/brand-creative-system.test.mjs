@@ -194,3 +194,23 @@ test("a second tension is stored only when all eight intersections are distinct 
   assert.equal(normalizeSemanticDepth({ ...depth, first: "Ritual" }, axis), undefined);
   assert.equal(normalizeSemanticDepth({ ...depth, vertices: vertices.slice(0, 7) }, axis), undefined);
 });
+
+test("only written entries of a brand system can be corrected by path", async () => {
+  const { brandEntry } = await import("../server/brand-builder.mjs");
+  const system = {
+    name: "LUMEN", checks: ["Is the scene captioned as imagined?"],
+    messaging: { primary: "Step inside.", nameUse: "Write LUMEN.", audiences: [{ audience: "Visitors", promise: "Step in.", proof: "Demo.", sourceIds: [] }] },
+    design: { rationale: "Quiet frame.", photography: { subject: "Venue worlds." }, motion: { transition: "Canon first, then the visitor." }, composition: { grid: "Two halves.", columns: 12 }, palette: [{ role: "primary", value: "#8B9E8A", use: "Rules only." }] },
+  };
+  const subject = brandEntry(system, "design.photography.subject");
+  assert.equal(subject.label, "Visual guidelines · Photography");
+  subject.write("Only venue worlds.");
+  assert.equal(system.design.photography.subject, "Only venue worlds.");
+  assert.equal(brandEntry(system, "checks.0").read(), "Is the scene captioned as imagined?");
+  assert.equal(brandEntry(system, "messaging.audiences.0.promise").read(), "Step in.");
+  brandEntry(system, "mission").write("A visit that lives on.");
+  assert.equal(system.mission, "A visit that lives on.");
+  for (const path of ["name", "design.palette.0.value", "design.composition.columns", "checks.4", "design.photography.missing", "__proto__.polluted", "design.palette.constructor.use"]) {
+    assert.equal(brandEntry(system, path), null, path);
+  }
+});

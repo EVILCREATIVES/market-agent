@@ -3,6 +3,7 @@ import { ArrowDown, ArrowRight, ArrowUpRight, Check, CircleAlert, Compass, Downl
 import { apiFetch } from "../auth";
 import { readBrandDraft } from "./brand-draft-read";
 import BrandVisualGuide, { useSpecimenFonts } from "./BrandVisualGuide";
+import { Editable, type SaveEntry } from "./BrandEditable";
 import SemanticNetwork from "./SemanticNetwork";
 import questions from "./brand-builder-questions.json";
 import sectionList from "./brand-builder-sections.json";
@@ -82,6 +83,7 @@ export default function BuildYourBrand({ workspace, onWorkspaceUpdate, sources, 
   const [connectionNeeded, setConnectionNeeded] = useState(false);
   const [chapter, setChapter] = useState<typeof chapters[number]>("Foundation");
   const [selectedDraft, setSelectedDraft] = useState<boolean>();
+  const [approving, setApproving] = useState(false);
 
   async function read(signal?: AbortSignal) {
     const url = `/api/brand-builder?projectId=${encodeURIComponent(workspace.id)}`;
@@ -157,6 +159,8 @@ export default function BuildYourBrand({ workspace, onWorkspaceUpdate, sources, 
     : artwork?.logo ? { url: urlFor(artwork.logo), dark: false } : undefined;
   const draftReady = Boolean(system && data?.draft.dirty);
   const canApprove = draftReady && showDraft && Boolean(foundation);
+  // Corrections are written to the draft, so they are offered only when the page shows what the draft holds.
+  const canEdit = Boolean(system) && !guiding && (showDraft || !data?.draft.dirty);
   const image = artwork?.cover ? urlFor(artwork.cover) : workspace.sourceMedia.find((item) => item.kind === "image" && item.recommendation === "reuse" && !/logo|icon|favicon/i.test(`${item.name} ${item.role}`) && /^https?:\/\//i.test(item.url))?.url;
   const availableViews = views.filter((item) => item === "Studio" || item === SOURCES || (system || approved));
   const currentView = availableViews.includes(view) ? view : "Studio";
@@ -217,10 +221,22 @@ export default function BuildYourBrand({ workspace, onWorkspaceUpdate, sources, 
     await build(ready);
   }
 
-  async function approve() {
-    const result = await command("approve");
-    if (result) { setSelectedDraft(false); selectView("Brand Bible"); notify(`Brand Bible approved · Version ${result.approved?.version}`); }
+  async function approve(checks: { question: string; answer: string }[] = []) {
+    const result = await command("approve", { checks });
+    if (result) { setApproving(false); setSelectedDraft(false); selectView("Brand Bible"); notify(`Brand Bible approved · Version ${result.approved?.version}`); }
   }
+
+  // Saves a correction made in the Brand Bible or the visual guidelines. Corrections go to the draft,
+  // so the page switches to it. Chapter text uses the chapter action, which also keeps it across rebuilds.
+  const editEntry: SaveEntry = async (path, value, reason) => {
+    const [kind, id, field] = path.split(".");
+    const section = kind === "sections" ? system?.sections.find((item) => item.id === id) : undefined;
+    const result = section
+      ? await command("edit-section", { section: id, text: section.text, example: section.example, [field]: value, reason })
+      : await command("edit-entry", { path, value, reason });
+    if (result) { setSelectedDraft(true); notify("Saved to the draft and remembered for this brand."); }
+    return result;
+  };
 
   async function exportPdf(kind: BrandPdfKind) {
     if (!readingSystem || !readingAxis || busy) return;
@@ -237,7 +253,7 @@ export default function BuildYourBrand({ workspace, onWorkspaceUpdate, sources, 
         latest = await refreshArtwork(AbortSignal.timeout(6000)).catch(() => latest);
       }
       const selected = latest ? selectBrandArtwork(readingSystem, latest) : artwork || undefined;
-      const { omitted } = await downloadBrandPdf({ kind, system: readingSystem, version: readingVersion, foundation: readingFoundation, sources: readingSources || [] }, workspace, selected);
+      const { omitted } = await downloadBrandPdf({ kind, system: readingSystem, version: readingVersion, foundation: readingFoundation, sources: readingSources || [] }, workspace, selected, data?.hiddenReferences);
       notify(inProgress() ? "PDF downloaded with the artwork available so far. Some studies are still being generated."
         : omitted ? "PDF downloaded. It includes captions for images that could not be loaded." : "PDF downloaded.");
     } catch (error) {
@@ -353,7 +369,7 @@ export default function BuildYourBrand({ workspace, onWorkspaceUpdate, sources, 
           </div>}
           {canApprove && <div className="byb-actions">
             <button className="byb-outline" onClick={() => selectView("Studio")} disabled={guiding || Boolean(busy)}>Edit draft</button>
-            <button className="byb-primary" disabled={guiding || Boolean(busy)} onClick={() => void approve()}><Check size={16} /> Approve brand</button>
+            <button className="byb-primary" disabled={guiding || Boolean(busy)} onClick={() => system?.checks.length ? setApproving(true) : void approve()}><Check size={16} /> Approve brand</button>
           </div>}
         </div>}
         {readingSystem && readingAxis ? <>
@@ -369,9 +385,12 @@ export default function BuildYourBrand({ workspace, onWorkspaceUpdate, sources, 
               }}>{label}</button>)}</div>
             </details>
           </div>}
-          {currentView === "Brand Bible" && <BibleReader system={readingSystem} workspace={workspace} belief={readingFoundation?.belief} sources={readingSources || []} image={image} logo={logo} version={readingVersion} onGuidelines={() => selectView("Visual guidelines")} />}
+          {approving && system && <ApprovalChecks questions={system.checks} busy={Boolean(busy)} onCancel={() => setApproving(false)} onApprove={(answers) => void approve(answers)} />}
+          {currentView === "Brand Bible" && <BibleReader onEdit={canEdit ? editEntry : undefined} busy={Boolean(busy)} system={readingSystem} workspace={workspace} belief={readingFoundation?.belief} sources={readingSources || []} image={image} logo={logo} version={readingVersion} onGuidelines={() => selectView("Visual guidelines")} />}
           {currentView === "Visual guidelines" && <BrandVisualGuide system={readingSystem} workspace={workspace} onBrand={() => selectView(SOURCES)}
             artwork={artwork || undefined} urlFor={urlFor} generated={generated} generating={Boolean(busy)} artworkStatus={artworkStatus} onGenerate={createArtwork}
+            onEdit={canEdit ? editEntry : undefined} hiddenReferences={data.hiddenReferences} answers={showDraft ? [] : approved?.checks}
+            onAddReference={(url, label) => command("add-reference", { url, label })} onRemoveReference={(url) => command("remove-reference", { url })}
             onAdoptLogo={async (index, jobId) => {
               if (await command("adopt-logo", { version: readingVersion, index, jobId }, data.revision, "Saving primary logo…")) notify("Primary logo saved in Brand.");
             }} />}
@@ -424,7 +443,41 @@ function SectionEdit({ section, text, example, purpose, busy, onSave, onRevise }
   </div>;
 }
 
-interface BibleProps { system: BrandSystem; workspace: ProductWorkspace; belief?: string; sources: BrandSourceRecord[]; image?: string; logo?: { url?: string; dark: boolean }; version: number; onGuidelines: () => void }
+// The "Before it goes out" questions, asked one at a time before a draft is approved. Each can be
+// answered or skipped; the answers are saved with the approved version.
+function ApprovalChecks({ questions, busy, onCancel, onApprove }: { questions: string[]; busy: boolean; onCancel: () => void; onApprove: (answers: { question: string; answer: string }[]) => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [step, setStep] = useState(0);
+  const [answers, setAnswers] = useState<string[]>(() => questions.map(() => ""));
+  useEffect(() => { dialog.current?.showModal(); }, []);
+  const done = step >= questions.length;
+  const given = questions.map((question, index) => ({ question, answer: answers[index].trim() })).filter(({ answer }) => answer);
+  const next = (keep: boolean) => {
+    if (!keep) setAnswers((current) => current.map((answer, index) => index === step ? "" : answer));
+    setStep(step + 1);
+  };
+  return <dialog ref={dialog} className="byb-approval" aria-label="Before it goes out" onClose={onCancel}>
+    {done ? <>
+      <h2>Ready to approve</h2>
+      <p>{given.length ? `${given.length} of ${questions.length} questions answered. Your answers are saved with this version.` : "You skipped every question. You can still approve."}</p>
+      {given.length > 0 && <dl>{given.map(({ question, answer }) => <div key={question}><dt>{question}</dt><dd>{answer}</dd></div>)}</dl>}
+      <div className="byb-actions"><button className="byb-primary" disabled={busy} onClick={() => onApprove(given)}><Check size={16} /> Approve brand</button>
+        <button className="byb-outline" type="button" onClick={() => setStep(0)}>Review answers</button>
+        <button className="byb-outline" type="button" onClick={() => dialog.current?.close()}>Cancel</button></div>
+    </> : <form onSubmit={(event) => { event.preventDefault(); next(true); }}>
+      <p className="byb-question-count">Before it goes out · Question {step + 1} of {questions.length}</p>
+      <h2><label htmlFor="byb-approval-answer">{questions[step]}</label></h2>
+      <textarea id="byb-approval-answer" key={step} autoFocus rows={3} maxLength={1200} value={answers[step]} placeholder="Your answer"
+        onChange={(event) => setAnswers((current) => current.map((answer, index) => index === step ? event.target.value : answer))} />
+      <div className="byb-actions"><button className="byb-primary" disabled={!answers[step].trim()}>Save answer <ArrowRight size={15} /></button>
+        <button className="byb-outline" type="button" onClick={() => next(false)}>Skip</button>
+        {step > 0 && <button className="byb-outline" type="button" onClick={() => setStep(step - 1)}>Back</button>}
+        <button className="byb-textlink" type="button" onClick={() => dialog.current?.close()}>Cancel</button></div>
+    </form>}
+  </dialog>;
+}
+
+interface BibleProps { onEdit?: SaveEntry; busy?: boolean; system: BrandSystem; workspace: ProductWorkspace; belief?: string; sources: BrandSourceRecord[]; image?: string; logo?: { url?: string; dark: boolean }; version: number; onGuidelines: () => void }
 
 function BibleReader(props: BibleProps) {
   const [reading, setReading] = useState(false);
@@ -439,7 +492,8 @@ function BibleReader(props: BibleProps) {
   </>;
 }
 
-function BrandBible({ system, workspace, belief, sources, image, logo, version, onGuidelines }: BibleProps) {
+function BrandBible({ system, workspace, belief, sources, image, logo, version, onGuidelines, onEdit, busy }: BibleProps) {
+  const edit = { onSave: onEdit, busy };
   const [chapter, setChapter] = useState<typeof chapters[number]>("Foundation");
   const [brokenLogo, setBrokenLogo] = useState<string>();
   const fonts = useSpecimenFonts(system, workspace.brand);
@@ -466,30 +520,33 @@ function BrandBible({ system, workspace, belief, sources, image, logo, version, 
     <section className="byb-bible-cover">
       <div className="byb-bible-title">
         <h2>{headline}</h2>
-        {mission && <div className="byb-bible-mission"><h3>Mission</h3><p>{mission}</p></div>}
+        {mission && <div className="byb-bible-mission"><h3>Mission</h3><Editable {...edit} path="mission" value={system.mission || mission} label="Mission"><p>{mission}</p></Editable></div>}
         <a className="byb-bible-link" href={system.manifesto ? "#brand-bible-manifesto" : "#brand-bible-chapters"}>Read the brand <ArrowDown size={16} /></a>
       </div>
       {image ? <img loading="lazy" src={image} alt="" className="byb-bible-image" /> : <div className="byb-bible-graphic" aria-hidden="true"><span>{system.name.slice(0, 1)}</span></div>}
     </section>
     {manifesto && <section className="byb-bible-inner byb-bible-manifesto" id="brand-bible-manifesto">
-      <h3>Manifesto</h3><p>{manifesto}</p>
+      <h3>Manifesto</h3><Editable {...edit} path="manifesto" value={manifesto} label="Manifesto" />
     </section>}
     {!!audienceMessages?.length && <section className="byb-bible-inner byb-bible-section byb-bible-audience">
       <h3>Message by audience</h3><div className="byb-audience-messages">
-        {audienceMessages.map(({ audience, promise, proof, sourceIds }) => <article key={audience}><h4>{audience}</h4><p>{promise}</p>
-          {proof && sourceIds.length > 0 && <><p>{proof}</p><Sources records={sources.filter(({ id }) => sourceIds.includes(id))} /></>}</article>)}
+        {audienceMessages.map(({ audience, promise, proof, sourceIds }, index) => <article key={audience}><h4>{audience}</h4>
+          {promise && <Editable {...edit} path={`messaging.audiences.${index}.promise`} value={system.messaging!.audiences[index].promise} label="Promise"><p>{promise}</p></Editable>}
+          {proof && sourceIds.length > 0 && <><Editable {...edit} path={`messaging.audiences.${index}.proof`} value={system.messaging!.audiences[index].proof} label="Proof"><p>{proof}</p></Editable><Sources records={sources.filter(({ id }) => sourceIds.includes(id))} /></>}</article>)}
       </div>
     </section>}
     <div className="byb-bible-inner tw:mx-auto tw:w-full" id="brand-bible-chapters">
       <nav aria-label="Brand Bible chapters" className="byb-bible-chapters tw:flex tw:flex-wrap tw:gap-3">{chapters.map((item) => <button key={item} aria-pressed={chapter === item} onClick={() => setChapter(item)}>{chapterLabel[item]}</button>)}</nav>
       <div className="byb-bible-sections tw:grid tw:gap-8">
-        {chapter === "Identity" && nameUse && <section className="byb-bible-section"><h3>Written name and wordmark</h3><p>{nameUse}</p></section>}
+        {chapter === "Identity" && nameUse && <section className="byb-bible-section"><h3>Written name and wordmark</h3><Editable {...edit} path="messaging.nameUse" value={system.messaging!.nameUse} label="Written name"><p>{nameUse}</p></Editable></section>}
         {sectionList.filter((item) => item.group === chapter).map((item) => {
         const section = chapterCopy.get(item.id);
         if (!section) return null;
         const { text, example } = section;
         if (!text && !example) return null;
-        return <section key={item.id} className="byb-bible-section"><h3>{item.title}</h3><div>{text && <p>{text}</p>}{example && <blockquote>{example}</blockquote>}
+        return <section key={item.id} className="byb-bible-section"><h3>{item.title}</h3><div>
+          {text && <Editable {...edit} path={`sections.${item.id}.text`} value={system.sections.find(({ id }) => id === item.id)!.text} label={item.title}><p>{text}</p></Editable>}
+          {example && <Editable {...edit} path={`sections.${item.id}.example`} value={system.sections.find(({ id }) => id === item.id)!.example} label="Example"><blockquote>{example}</blockquote></Editable>}
           <Sources records={sources.filter(({ id }) => section.sourceIds.includes(id))} /></div></section>;
       })}</div>
       <button className="byb-bible-link" onClick={onGuidelines}>Open visual guidelines <ArrowUpRight size={16} /></button>

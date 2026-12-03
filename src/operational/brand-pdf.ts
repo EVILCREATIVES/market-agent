@@ -3,7 +3,7 @@ import { PDFDocument, PDFString, StandardFonts, rgb, type PDFFont, type PDFImage
 import sections from "./brand-builder-sections.json" with { type: "json" };
 import type { BrandFoundation, BrandSourceRecord, BrandSystem, BrandVisualSystem, PaletteRole } from "./brand-builder-types";
 import type { BrandArtwork } from "./brand-artwork";
-import { bibleChapterCopy, brandSourceUrl, colorDirection, contrastRatio, paletteLabels, proposedSpec, publicationCopy, publicationEditor, publicationPalette } from "./brand-publication.ts";
+import { bibleChapterCopy, brandSourceUrl, colorDirection, contrastRatio, paletteLabels, proposedSpec, publicationCopy, publicationEditor, publicationPalette, typeSpecimen } from "./brand-publication.ts";
 
 export const brandPdfTitles = { bible: "Brand Bible", guidelines: "Visual Guidelines", all: "Brand Book" } as const;
 export type BrandPdfKind = keyof typeof brandPdfTitles;
@@ -60,9 +60,10 @@ export async function createBrandPdf(input: BrandPdfInput, rasterText?: RasterTe
       const variable = opened.variationAxes?.wght;
       const family = comparable(opened.familyName || "");
       if (!family || !family.startsWith(comparable(source.family))) continue;
-      // Variable TrueType subsets may render with missing glyphs in PDF readers.
+      // Embed the whole font. pdf-lib's subsetting drops glyphs from many brand fonts (website builds and
+      // variable files especially), which leaves body text with most of its letters missing.
       doc.registerFontkit({ create: () => opened });
-      fonts.set(role, await doc.embedFont(source.bytes, { subset: !variable && !flags?.noSubsetting }));
+      fonts.set(role, await doc.embedFont(source.bytes, { subset: false }));
       if (variable || table?.usWeightClass) fontWeights.set(role, variable?.default || table!.usWeightClass!);
     } catch { /* The guide identifies any typeface that could not be embedded. */ }
   }
@@ -468,7 +469,7 @@ export async function createBrandPdf(input: BrandPdfInput, rasterText?: RasterTe
       const weight = fontWeights.get(role);
       const fontStatus = fonts.has(role) ? weight && weight !== type.weight ? "Embedded at available weight " + weight : "Embedded" : "Sample uses a fallback";
       await copy((confirmed ? "Source typeface" : "Proposed typeface") + " · " + fontStatus, { size: 8.5, role: "Caption" });
-      await copy(type.role === "Display" ? system.messaging?.primary || system.idea : system.name, { size: type.role === "Display" ? 21 : 15, role });
+      await copy(typeSpecimen(type.role, system), { size: type.role === "Display" ? 21 : type.role === "Caption" ? 10 : 13, role });
       await copy(firstUse(type.use));
       if (type.size && type.weight && type.lineHeight) {
         await copy("Sample settings · " + type.size + " px · " + type.weight + " weight · " + type.lineHeight + " line height", { role: "Caption", size: 8.5 });

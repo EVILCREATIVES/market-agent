@@ -5,7 +5,7 @@ import { createHash, randomUUID } from "node:crypto";
 import questions from "../src/operational/brand-builder-questions.json" with { type: "json" };
 import sections from "../src/operational/brand-builder-sections.json" with { type: "json" };
 import relationships from "../src/operational/brand-relationships.json" with { type: "json" };
-import { brandStudyFormat, LOGO_CONCEPTS, PHOTOGRAPHY_INDEX, selectPhotographyReference, selectStudyReferences } from "../src/operational/brand-study-artwork.mjs";
+import { brandStudyFormat, LOGO_CONCEPTS, PHOTOGRAPHY_INDEX, STORYBOARD_INDEX, selectPhotographyReference, selectStudyReferences } from "../src/operational/brand-study-artwork.mjs";
 import { libraryBrandLogo, publicationLogos } from "../src/operational/brand-publication-logo.mjs";
 import { readBrandBuilderSources, requestStructuredObject } from "./agent.mjs";
 import { listProjectAssets } from "./assets.mjs";
@@ -27,6 +27,13 @@ const hasText = (value) => typeof value === "string" && value.trim().length > 0;
 const clean = (value, max = 600) => typeof value === "string" ? value.trim().slice(0, max) : "";
 const identifier = (value) => clean(value, 80).toLowerCase();
 const array = (value) => Array.isArray(value) ? value : [];
+// A public https link, normalized; empty when the value is not one.
+function brandSourceUrl(value) {
+  try {
+    const url = new URL(String(value || "").trim());
+    return url.protocol === "https:" && !url.username && !url.password ? url.href : "";
+  } catch { return ""; }
+}
 const fail = (message, statusCode = 422) => Object.assign(new Error(message), { statusCode });
 const incompleteDraft = (details) => Object.assign(
   fail("The draft came back incomplete. Your answers are saved. Try again to finish your brand.", 502),
@@ -283,6 +290,37 @@ function rememberRevision(data, previous, replacement, reason, at) {
     { ...scope, id: randomUUID(), verdict: "keep", example: previous.text !== replacement.text ? replacement.text : replacement.example },
     ...data.memory,
   ].slice(0, 150);
+}
+
+// The hand-editable entries of a brand system, addressed by a dotted path such as
+// "design.photography.subject" or "checks.2". Only existing written entries can be changed.
+const ENTRY_PATHS = [
+  [/^mission$/, "Brand Bible · Mission"], [/^manifesto$/, "Brand Bible · Manifesto"],
+  [/^messaging\.(primary|nameUse)$/, "Brand Bible · Message"],
+  [/^messaging\.audiences\.\d+\.(promise|proof)$/, "Brand Bible · Message by audience"],
+  [/^design\.rationale$/, "Visual guidelines · Direction"],
+  [/^design\.logo\.(clearSpace|minimumSize|placement|background|misuse)$/, "Visual guidelines · Logo"],
+  [/^design\.palette\.\d+\.use$/, "Visual guidelines · Color"],
+  [/^design\.typography\.\d+\.use$/, "Visual guidelines · Typography"],
+  [/^design\.photography\.(subject|lighting|framing|treatment|avoid)$/, "Visual guidelines · Photography"],
+  [/^design\.references\.\d+\.observation$/, "Visual guidelines · Image reference"],
+  [/^design\.composition\.(grid|spacing|hierarchy|graphics)$/, "Visual guidelines · Layout"],
+  [/^design\.motion\.(timing|transition|avoid)$/, "Visual guidelines · Motion"],
+  [/^design\.applications\.\d+\.(headline|copy|rule)$/, "Visual guidelines · Application"],
+  [/^checks\.\d+$/, "Before it goes out"],
+];
+
+export function brandEntry(system, path) {
+  const label = typeof path === "string" && ENTRY_PATHS.find(([pattern]) => pattern.test(path))?.[1];
+  if (!system || !label) return null;
+  const keys = path.split(".");
+  const last = keys.pop();
+  let parent = system;
+  for (const key of keys) parent = parent && typeof parent === "object" ? parent[key] : undefined;
+  if (!parent || typeof parent !== "object") return null;
+  const optional = path === "mission" || path === "manifesto";
+  if (typeof parent[last] !== "string" && !(optional && parent[last] === undefined)) return null;
+  return { label, read: () => parent[last] || "", write: (value) => { parent[last] = value; } };
 }
 
 export function brandChaptersAfterEdit(reviewed, sectionId) {
@@ -730,6 +768,12 @@ function brandStudyArtwork(system, index) {
   const logo = LOGO_CONCEPTS.find((item) => item.index === index);
   const reference = index === PHOTOGRAPHY_INDEX;
   const study = logo ? { format: logo.name, headline: system.name, rule: logo.direction, layout: "split", artworkKind: "vector" }
+    : index === STORYBOARD_INDEX ? design?.motion?.transition ? {
+      format: "Motion storyboard", headline: "A storyboard of four numbered frames, read left to right, showing one brand transition from its first moment to its last.",
+      copy: [design.motion.transition, design.motion.timing].filter(Boolean).join(" "),
+      rule: "Draw four equal frames in one row with thin borders and the numerals 1 to 4 beneath them. Each frame shows the same layout one step further along the transition. No other text. Avoid: " + (design.motion.avoid || "abrupt effects"),
+      layout: "poster", artworkKind: "illustration",
+    } : null
     : reference ? { format: "Photography reference", headline: system.idea, copy: system.guidelines?.imagery, rule: design?.photography?.subject, layout: "poster", artworkKind: "photo" }
       : design?.applications?.[index];
   if (!study) return null;
@@ -738,7 +782,7 @@ function brandStudyArtwork(system, index) {
 }
 
 function publicationArtworkIndices(system) {
-  return system ? [...(system.design?.applications || []).map((_, index) => index), PHOTOGRAPHY_INDEX, ...LOGO_CONCEPTS.map(({ index }) => index)] : [];
+  return system ? [...(system.design?.applications || []).map((_, index) => index), PHOTOGRAPHY_INDEX, ...(system.design?.motion?.transition ? [STORYBOARD_INDEX] : []), ...LOGO_CONCEPTS.map(({ index }) => index)] : [];
 }
 
 export function missingArtworkSlots(system, workspace, assets) {
@@ -750,6 +794,7 @@ export function missingArtworkSlots(system, workspace, assets) {
   if (!selectPhotographyReference(system, candidates) && !studies.some(({ artworkKind }) => artworkKind === "photo")) {
     slots.push({ index: PHOTOGRAPHY_INDEX, format: "png" });
   }
+  if (system.design?.motion?.transition) slots.push({ index: STORYBOARD_INDEX, format: "png" });
   if (!publicationLogos(workspace.brand).length && !libraryBrandLogo(workspace, assets)) {
     slots.push(...LOGO_CONCEPTS.map(({ index }) => ({ index, format: "svg" })));
   }
@@ -916,6 +961,40 @@ export async function brandBuilderRequest(account, projectId, body = {}, env = p
     const reasonText = clean(body.reason, 800);
     if (reasonText && (previous.text !== edit.text || previous.example !== edit.example)) rememberRevision(data, previous, edit, reasonText, at);
     if (data.approved && reasonText) projectUpdate = {};
+  } else if (action === "edit-entry") {
+    // One written entry of the Brand Bible or the visual guidelines, corrected by hand.
+    const target = brandEntry(draft.system, body.path);
+    const value = clean(body.value, 4000);
+    if (!target || !value) throw fail("Choose an entry from the saved draft and add its new text.");
+    const previous = target.read();
+    if (previous !== value) {
+      target.write(value);
+      if (body.path === "mission" || body.path === "manifesto") {
+        draft.corrections = { ...draft.corrections, purpose: { ...draft.corrections?.purpose, [body.path]: value } };
+      }
+      draft.dirty = true;
+      // Every saved correction is remembered, so later drafts follow it.
+      const scope = { section: "", context: clean(target.label, 80), reason: clean(body.reason, 800) || "Corrected by hand", at };
+      data.memory = [
+        { ...scope, id: randomUUID(), verdict: "keep", example: value.slice(0, 2200) },
+        ...(previous ? [{ ...scope, id: randomUUID(), verdict: "avoid", example: previous.slice(0, 2200) }] : []),
+        ...data.memory,
+      ].slice(0, 150);
+      if (data.approved) projectUpdate = {};
+    }
+  } else if (action === "add-reference") {
+    const url = brandSourceUrl(clean(body.url, 600));
+    if (!url || !/(^|\.)figma\.com$/i.test(new URL(url).hostname)) throw fail("Paste a link to a Figma file or frame.");
+    data.hiddenReferences = array(data.hiddenReferences).filter((item) => item !== url);
+    const sources = array(workspace.sources);
+    if (!sources.some((source) => brandSourceUrl(source.url) === url)) {
+      if (sources.length >= 40) throw fail("This project has reached its limit of sources. Remove one in Sources & assets first.");
+      projectUpdate = { sources: [...sources, { id: randomUUID(), label: clean(body.label, 120) || "Figma reference", url }] };
+    }
+  } else if (action === "remove-reference") {
+    const url = brandSourceUrl(clean(body.url, 600));
+    if (!url) throw fail("Choose a reference to remove.");
+    data.hiddenReferences = [...new Set([url, ...array(data.hiddenReferences)])].slice(0, 80);
   } else if (action === "remember") {
     const example = clean(body.example, 2200);
     const reasonText = clean(body.reason, 800);
@@ -932,7 +1011,10 @@ export async function brandBuilderRequest(account, projectId, body = {}, env = p
     const version = Number(data.approved?.version || 0) + 1;
     const by = account.email || "Project owner";
     const currentFocus = draft.discovery.directions.find((item) => item.id === draft.directionId).focus;
-    data.approved = { version, directionId: draft.directionId, by, at, system: draft.system, axis: draft.discovery.axis, sources: draft.discovery.sources, foundation: draft.foundation };
+    // Answers to the "Before it goes out" questions, given when approving. Skipped questions are left out.
+    const checks = array(body.checks).map((entry) => cleanObject(entry, ["question", "answer"], 1200))
+      .filter(({ question, answer }) => question && answer).slice(0, 20);
+    data.approved = { version, directionId: draft.directionId, by, at, system: draft.system, axis: draft.discovery.axis, sources: draft.discovery.sources, foundation: draft.foundation, checks };
     data.history = [{ version, by, at, idea: draft.system.idea }, ...data.history].slice(0, 40);
     const baseline = { face: currentFocus, context: "Default", reason: "Approved creative direction", author: by, at, version };
     data.focus = [baseline, ...data.focus].slice(0, 80);

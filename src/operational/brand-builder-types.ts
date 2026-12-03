@@ -174,6 +174,8 @@ export interface BrandApproval {
   axis: BrandDiscovery["axis"];
   sources: BrandSourceRecord[];
   foundation?: BrandFoundation;
+  /** Answers given to the "Before it goes out" questions at approval. Skipped questions are absent. */
+  checks?: { question: string; answer: string }[];
 }
 
 export interface BrandDraft {
@@ -205,6 +207,8 @@ export interface BrandBuilderData {
   focus: BrandFocus[];
   focusHistory?: BrandFocus[];
   memory: BrandLesson[];
+  /** Links of Figma references removed from the guidelines. */
+  hiddenReferences?: string[];
   guide?: {
     flow?: "interview" | "revision";
     status: "question" | "ready" | "building" | "done";

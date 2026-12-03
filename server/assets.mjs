@@ -501,7 +501,7 @@ async function embedBrandFonts(document, brand) {
         bytes = await fetchFontBytes(source.url);
         if (bytes) cache.set(source.url, bytes);
       }
-      return bytes ? await document.embedFont(bytes, { subset: true }) : fallback;
+      return bytes ? await document.embedFont(bytes, { subset: false }) : fallback;
     } catch {
       return fallback;
     }

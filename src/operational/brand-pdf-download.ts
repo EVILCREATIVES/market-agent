@@ -95,7 +95,7 @@ async function loadBrandFonts(input: BrandPdfInput, workspace: ProductWorkspace)
   return fonts;
 }
 
-export async function downloadBrandPdf(input: BrandPdfInput, workspace: ProductWorkspace, artwork?: BrandArtwork) {
+export async function downloadBrandPdf(input: BrandPdfInput, workspace: ProductWorkspace, artwork?: BrandArtwork, hiddenReferences: string[] = []) {
   const saved = publicationLogos(workspace.brand);
   const variants = saved.length || !artwork?.logo ? saved : [{ id: artwork.logo.id, name: artwork.logo.name, url: "", usage: "primary" as const }];
   const includeGuide = input.kind === "guidelines" || input.kind === "all";
@@ -105,7 +105,7 @@ export async function downloadBrandPdf(input: BrandPdfInput, workspace: ProductW
     && !/\b(?:logo|icon|favicon)\b/i.test(`${asset.name} ${asset.role}`) && /^https:\/\//i.test(asset.url));
   const coverImage = artwork?.cover || (sourceCover && { id: sourceCover.id, name: sourceCover.name, source: "connected" as const, observation: sourceCover.role, url: sourceCover.url });
   const references = includeGuide ? artwork?.references || input.system.design?.references || [] : [];
-  const deckPreviews = includeGuide || !coverImage ? figmaReferences(workspace.sources || []) : [];
+  const deckPreviews = includeGuide || !coverImage ? figmaReferences(workspace.sources || [], hiddenReferences) : [];
   const images: NonNullable<BrandPdfInput["images"]> = new Map();
   let omitted = 0;
   const requests = [
