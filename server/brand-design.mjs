@@ -109,7 +109,13 @@ export function openDecisions(value) {
   return list(value).map((entry) => ({
     question: text(entry?.question, 300), why: text(entry?.why, 300),
     options: list(entry?.options).map((option) => text(option, 90)).filter(Boolean).slice(0, 4),
-  })).filter(({ question }) => question && !housekeeping.test(question)).slice(0, 4);
+  })).filter(({ question, options }) => question && !housekeeping.test(question) && !sameLookingColors(`${question} ${options.join(" ")}`)).slice(0, 4);
+}
+
+// True when a text offers a choice between colours nobody could tell apart (each channel within 12 of 255).
+export function sameLookingColors(value) {
+  const colors = [...new Set(String(value).toLowerCase().match(/#[\da-f]{6}\b/g) || [])].map((color) => [1, 3, 5].map((index) => parseInt(color.slice(index, index + 2), 16)));
+  return colors.length > 1 && colors.every((color) => color.every((channel, index) => Math.abs(channel - colors[0][index]) <= 12));
 }
 
 // Display and Body are required; Caption is optional. One family may serve every role.

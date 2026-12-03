@@ -160,7 +160,12 @@ export default function BuildYourBrand({ workspace, onWorkspaceUpdate, sources, 
   const draftReady = Boolean(system && data?.draft.dirty);
   const canApprove = draftReady && showDraft && Boolean(foundation);
   // Housekeeping questions (file names, locations, owners) from older drafts are not shown.
-  const openDecisions = (system?.openDecisions || []).filter(({ question }) => !/\b(?:file (?:name|location|path)|who owns|folder)\b/i.test(question));
+  // So is a choice between colours that look the same (each channel within 12 of 255).
+  const lookAlike = (text: string) => {
+    const colors = [...new Set(text.toLowerCase().match(/#[\da-f]{6}\b/g) || [])].map((color) => [1, 3, 5].map((index) => parseInt(color.slice(index, index + 2), 16)));
+    return colors.length > 1 && colors.every((color) => color.every((channel, index) => Math.abs(channel - colors[0][index]) <= 12));
+  };
+  const openDecisions = (system?.openDecisions || []).filter(({ question, options = [] }) => !/\b(?:file (?:name|location|path)|who owns|folder)\b/i.test(question) && !lookAlike(`${question} ${options.join(" ")}`));
   // Corrections are written to the draft, so they are offered only when the page shows what the draft holds.
   const canEdit = Boolean(system) && !guiding && (showDraft || !data?.draft.dirty);
   const image = artwork?.cover ? urlFor(artwork.cover) : workspace.sourceMedia.find((item) => item.kind === "image" && item.recommendation === "reuse" && !/logo|icon|favicon/i.test(`${item.name} ${item.role}`) && /^https?:\/\//i.test(item.url))?.url;
