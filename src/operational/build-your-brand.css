@@ -94,7 +94,8 @@
 .byb-artwork-image::before, .byb-artwork-image::after { content: ""; position: absolute; width: 65%; aspect-ratio: 1; background: currentColor; border-radius: 50% 50% 0 50%; transform: rotate(-40deg) translate(-10%,-8%); }
 .byb-artwork-image::after { background: transparent; border: 1px solid var(--byb-ink); transform: rotate(38deg) translate(9%,7%); }
 .byb-artwork-image:has(img)::before, .byb-artwork-image:has(img)::after { display: none; }
-.byb-artwork-image img { width: 100%; height: 100%; max-height: 280px; object-fit: cover; }
+/* Pictures are always shown whole, never cropped to fill their box. */
+.byb-artwork-image img { display: block; width: 100%; height: auto; max-height: 280px; object-fit: contain; }
 .byb-layout-poster { grid-template-columns: minmax(0,1fr); grid-template-rows: auto 1fr; }
 .byb-layout-poster .byb-artwork-copy { max-width: 84%; min-height: 170px; }
 .byb-layout-poster .byb-artwork-image { position: absolute; inset: 15% 0 3% 55%; opacity: .65; }
@@ -106,6 +107,13 @@
 .byb-layout-editorial .byb-artwork-image::before { width: 54%; border-radius: 65% 4%; transform: rotate(35deg); }
 .byb-layout-editorial .byb-artwork-image::after { transform: rotate(-35deg); }
 .byb-artwork--compact { min-height: 155px; }
+/* In the narrow Studio column the picture goes on top at full width, with the words under it. */
+.byb-artwork--compact, .byb-artwork--compact:is(.byb-layout-editorial, .byb-layout-poster) { grid-template-columns: minmax(0,1fr); grid-template-rows: auto; }
+.byb-artwork--compact :is(.byb-artwork-copy, .byb-artwork-image), .byb-artwork--compact:is(.byb-layout-editorial, .byb-layout-poster) :is(.byb-artwork-copy, .byb-artwork-image) { position: relative; inset: auto; grid-column: 1; grid-row: auto; max-width: none; min-height: 0; opacity: 1; }
+.byb-artwork--compact .byb-artwork-image { order: 1; }
+.byb-artwork--compact .byb-artwork-copy { order: 2; }
+.byb-artwork--compact .byb-artwork-image:not(:has(img)) { min-height: 110px; }
+.byb-artwork--compact .byb-artwork-copy strong { font-size: clamp(20px, 6cqw, 30px); }
 .byb-chapter-header { margin: 14px 0; }
 .byb-chapters { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 12px; }
 .byb-chapters button { display: inline-flex; align-items: center; gap: 5px; }
@@ -420,3 +428,21 @@
 .byb-lightbox img { display: block; max-width: 92vw; max-height: 84vh; width: auto; height: auto; object-fit: contain; cursor: zoom-out; }
 .byb-bible-editorial .byb-bible-image-box { grid-column: 1; grid-row: 1; }
 @media (max-width: 760px) { .byb-bible-editorial .byb-bible-image-box { grid-column: auto; grid-row: auto; } }
+
+/* Printing a publication as shown: only the copy made for print is visible. */
+.byb-print-root { display: none; }
+@media print {
+  body.byb-printing > :not(.byb-print-root) { display: none !important; }
+  body.byb-printing { background: #fff !important; margin: 0; }
+  body.byb-printing .byb-print-root { display: block; padding: 0; background: #fff; }
+  .byb-print-root * { -webkit-print-color-adjust: exact; print-color-adjust: exact; animation: none !important; }
+  .byb-print-root :is(button, .byb-guide-index, .byb-study-tools, .byb-entry-edit, .byb-slides-nav, .byb-alert, [role="status"]) { display: none !important; }
+  .byb-print-root :is(.byb-guide-card, .byb-guide-hero) { break-inside: auto; box-shadow: none; }
+  .byb-print-root :is(figure, .byb-spec-rules > div, .byb-storyboard li, .byb-checks li, h3, h4) { break-inside: avoid; }
+  .byb-print-root :is(h3, h4) { break-after: avoid; }
+  /* A slideshow prints every picture, side by side. */
+  .byb-print-root .byb-slides-track { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 10px; overflow: visible; border: 0; }
+  .byb-print-root .byb-slides-track figure { border: 1px solid var(--byb-line); border-radius: 8px; overflow: hidden; }
+  .byb-print-root .byb-guide-study--playing > * { opacity: 1 !important; transform: none !important; }
+  .byb-print-root summary { list-style: none; }
+}

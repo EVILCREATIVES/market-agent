@@ -23,12 +23,16 @@ export interface BrandPdfInput {
   coverImageId?: string;
   deckPreviews?: { id: string; label: string; url: string }[];
   artwork?: BrandArtwork;
+  landscape?: boolean;
 }
 
-const width = 612;
-const height = 792;
+// Letter paper, upright by default. `landscape` turns the page on its side.
+let width = 612;
+let height = 792;
 const margin = 52;
-const measure = width - margin * 2;
+let measure = width - margin * 2;
+// Running text stays at a readable line length on a wide page.
+const readable = 540;
 const bottom = 49;
 const chapters = { Foundation: "Foundation", Identity: "Identity and voice", Strategy: "Audience and positioning", Practice: "Putting it to work" };
 const rgbHex = (hex: string) => rgb(...([1, 3, 5].map((index) => parseInt(hex.slice(index, index + 2), 16) / 255) as [number, number, number]));
@@ -44,6 +48,8 @@ type TextOptions = { size?: number; role?: FontRole; paint?: RGB; indent?: numbe
 
 export async function createBrandPdf(input: BrandPdfInput, rasterText?: RasterText) {
   const { system, version } = input;
+  [width, height] = input.landscape ? [792, 612] : [612, 792];
+  measure = width - margin * 2;
   const doc = await PDFDocument.create();
   const regular = await doc.embedFont(StandardFonts.Helvetica);
   const heavy = await doc.embedFont(StandardFonts.HelveticaBold);
@@ -160,7 +166,7 @@ export async function createBrandPdf(input: BrandPdfInput, rasterText?: RasterTe
     if (!text) return;
     const { role = "Body", size = 10.8, paint = ink, indent = 0, after = 7, url } = opts;
     const leading = size * 1.33;
-    const max = measure - indent;
+    const max = role === "Display" ? measure - indent : Math.min(measure - indent, readable);
     const lines = wrap(text, fontFor(role), size, max);
     for (let index = 0; index < lines.length;) {
       const remaining = lines.length - index;

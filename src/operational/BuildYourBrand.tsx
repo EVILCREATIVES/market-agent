@@ -238,7 +238,16 @@ export default function BuildYourBrand({ workspace, onWorkspaceUpdate, sources, 
     return result;
   };
 
-  async function exportPdf(kind: BrandPdfKind) {
+  // Saves the Visual guidelines exactly as shown, through the browser's "Save as PDF".
+  async function printGuidelines(orientation: "portrait" | "landscape") {
+    const shown = document.querySelector<HTMLElement>(".byb-guidelines");
+    if (!shown || !readingSystem) return;
+    const { printPublication } = await import("./brand-print");
+    notify("In the print window, choose “Save as PDF” as the destination.");
+    await printPublication(shown, orientation, `${readingSystem.name} - Visual Guidelines - ${readingVersion ? `Version ${readingVersion}` : "Draft"}`);
+  }
+
+  async function exportPdf(kind: BrandPdfKind, landscape = false) {
     if (!readingSystem || !readingAxis || busy) return;
     setBusy("Preparing PDF…");
     try {
@@ -253,7 +262,7 @@ export default function BuildYourBrand({ workspace, onWorkspaceUpdate, sources, 
         latest = await refreshArtwork(AbortSignal.timeout(6000)).catch(() => latest);
       }
       const selected = latest ? selectBrandArtwork(readingSystem, latest) : artwork || undefined;
-      const { omitted } = await downloadBrandPdf({ kind, system: readingSystem, version: readingVersion, foundation: readingFoundation, sources: readingSources || [] }, workspace, selected, data?.hiddenReferences);
+      const { omitted } = await downloadBrandPdf({ landscape, kind, system: readingSystem, version: readingVersion, foundation: readingFoundation, sources: readingSources || [] }, workspace, selected, data?.hiddenReferences);
       notify(inProgress() ? "PDF downloaded with the artwork available so far. Some studies are still being generated."
         : omitted ? "PDF downloaded. It includes captions for images that could not be loaded." : "PDF downloaded.");
     } catch (error) {
@@ -376,13 +385,17 @@ export default function BuildYourBrand({ workspace, onWorkspaceUpdate, sources, 
           {currentView !== "Semantic Cube" && <div className="byb-export-row">
             <details className="byb-export-menu">
               <summary className="byb-outline"><Download size={15} /> Export PDF</summary>
-              <div>{([
-                [currentView === "Brand Bible" ? "bible" : "guidelines", currentView === "Brand Bible" ? "Brand Bible" : "Visual Guidelines"],
-                ["all", "Bible and Visual Guidelines"],
-              ] as [BrandPdfKind, string][]).map(([kind, label]) => <button type="button" key={kind} disabled={Boolean(busy)} onClick={(event) => {
-                event.currentTarget.closest("details")?.removeAttribute("open");
-                void exportPdf(kind);
-              }}>{label}</button>)}</div>
+              <div onClick={(event) => (event.target as HTMLElement).closest("button") && event.currentTarget.closest("details")?.removeAttribute("open")}>
+                {currentView === "Visual guidelines" ? <>
+                  <button type="button" disabled={Boolean(busy)} onClick={() => void printGuidelines("portrait")}>Visual Guidelines as shown · vertical</button>
+                  <button type="button" disabled={Boolean(busy)} onClick={() => void printGuidelines("landscape")}>Visual Guidelines as shown · horizontal</button>
+                </> : <>
+                  <button type="button" disabled={Boolean(busy)} onClick={() => void exportPdf("bible")}>Brand Bible · vertical</button>
+                  <button type="button" disabled={Boolean(busy)} onClick={() => void exportPdf("bible", true)}>Brand Bible · horizontal</button>
+                </>}
+                <button type="button" disabled={Boolean(busy)} onClick={() => void exportPdf("all")}>Brand book (Bible + guidelines) · vertical</button>
+                <button type="button" disabled={Boolean(busy)} onClick={() => void exportPdf("all", true)}>Brand book (Bible + guidelines) · horizontal</button>
+              </div>
             </details>
           </div>}
           {approving && system && <ApprovalChecks questions={system.checks} busy={Boolean(busy)} onCancel={() => setApproving(false)} onApprove={(answers) => void approve(answers)} />}
