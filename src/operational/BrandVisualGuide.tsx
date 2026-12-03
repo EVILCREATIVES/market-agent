@@ -300,7 +300,8 @@ export default function BrandVisualGuide({ system, workspace, onBrand, artwork, 
       </figure>)}</div>
       {!design && <p>{system.guidelines.palette}</p>}
       <details className="byb-contrast"><summary>Text contrast</summary><p>Use foreground and background pairs with a ratio of 4.5:1 or higher for ordinary text.</p>
-        <dl>{palette.flatMap((entry, index) => palette.slice(index + 1).map((other) => {
+        <dl>{palette.flatMap((entry, index) => palette.slice(index + 1).flatMap((other) => {
+          if (entry.value.toLowerCase() === other.value.toLowerCase()) return [];
           const ratio = contrastRatio(entry.value, other.value);
           return <div key={`${entry.role}-${other.role}`}><dt>{paletteLabels[entry.role]} / {paletteLabels[other.role]}</dt><dd>{ratio.toFixed(2)}:1 · {ratio >= 4.5 ? "Text" : "Decorative use"}</dd></div>;
         }))}</dl>
@@ -380,7 +381,7 @@ export default function BrandVisualGuide({ system, workspace, onBrand, artwork, 
           const { reference, url, dark, logo } = studies[index];
           return <figure key={application.format}>
             <Study layout={application.layout} dark={dark} logo={logo} name={system.name} headline={application.headline} copy={application.copy} image={url} alt={reference?.name} />
-            <figcaption><strong>{application.format}</strong>{!url && !reference && <small>Placeholder artwork</small>}
+            <figcaption><strong>{application.format}</strong>{application.audience && <small>For {application.audience}{application.context ? ` · ${application.context}` : ""}</small>}{!url && !reference && <small>Placeholder artwork</small>}
               <Editable path={`design.applications.${index}.rule`} value={application.rule} label="Rule" onSave={onEdit} busy={generating} />
               <Editable hideValue path={`design.applications.${index}.headline`} value={application.headline} label="Headline" onSave={onEdit} busy={generating} />
               <Editable hideValue path={`design.applications.${index}.copy`} value={application.copy} label="Copy" onSave={onEdit} busy={generating} />

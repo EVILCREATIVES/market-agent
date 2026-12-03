@@ -213,3 +213,33 @@ test("only written entries of a brand system can be corrected by path", async ()
     assert.equal(brandEntry(system, path), null, path);
   }
 });
+
+test("brand writing checks: vocabulary, section coverage, typeface consolidation and audiences", async () => {
+  const { internalTermsUsed, normalizeVocabulary, uncoveredTopics } = await import("../server/brand-builder.mjs");
+  const { visualGuideProblems } = await import("../server/brand-design.mjs");
+  const vocabulary = normalizeVocabulary({ ownedTerm: "story", audienceTerms: ["Visit", "story"], internalTerms: ["Canon", "story", "IP"] });
+  assert.deepEqual(vocabulary, { ownedTerm: "story", audienceTerms: ["visit", "story"], internalTerms: ["canon"] });
+  assert.deepEqual(internalTermsUsed(vocabulary, ["Step inside the Canon.", undefined]), ["canon"]);
+  assert.deepEqual(internalTermsUsed(vocabulary, ["A canonical visit to the venue."]), []);
+  const art = { covers: { images: ["photo"], motion: ["motion"], sound: ["sound", "silent"] } };
+  assert.deepEqual(uncoveredTopics(art, "Warm photography and slow motion."), ["sound"]);
+  assert.deepEqual(uncoveredTopics(art, "Warm photography, slow motion, and films stay silent."), []);
+  const guide = {
+    logo: { misuse: "Never stretch it." }, photography: { subject: "Venue worlds." }, motion: { timing: "Calm and unhurried." },
+    palette: [{ use: "Rules only." }], composition: { grid: "Two halves.", spacing: "Generous." },
+    typography: [{ family: "Inter", use: "Headlines" }, { family: "Inter", use: "Body" }],
+    applications: [{ audience: "Visitors", context: "At the exit" }, { audience: "Venues", context: "Sales deck" }],
+  };
+  assert.deepEqual(visualGuideProblems(guide, ["Visitors", "Venues"]), []);
+  const three = [...guide.typography, { family: "DM Sans", use: "Captions" }, { family: "Instrument Sans", use: "Display" }];
+  assert.match(visualGuideProblems({ ...guide, typography: three }, [])[0], /one typeface family/);
+  assert.match(visualGuideProblems({ ...guide, applications: guide.applications.map((entry) => ({ ...entry, audience: "Visitors" })) }, ["Visitors", "Venues"])[0], /different audiences/);
+  assert.match(visualGuideProblems({ ...guide, applications: [{ audience: "", context: "" }] }, ["Visitors"])[0], /Name the audience/);
+  assert.match(visualGuideProblems({ ...guide, motion: { timing: "Decide by feel once tested." } }, [])[0], /openDecisions/);
+});
+
+test("a saved colour is never shown twice under two roles", () => {
+  const materials = { palette: [{ role: "accent", value: "#8B9E8A", origin: "saved" }], fonts: [], references: [] };
+  const design = normalizeVisualGuide({ colors: [] }, materials, { accent: "#8b9e8a", paper: "#ffffff", ink: "#111111", layout: "split" });
+  assert.deepEqual(design.palette.map(({ role }) => role), ["accent", "paper", "ink"]);
+});

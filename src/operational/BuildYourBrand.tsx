@@ -281,6 +281,11 @@ export default function BuildYourBrand({ workspace, onWorkspaceUpdate, sources, 
           <button className="byb-outline" disabled={Boolean(busy)} onClick={() => void rewriteFromAnswers(index)}>Develop this idea <ArrowRight size={14} /></button>
         </article>)}</div>
       </details> : null}
+      {!guiding && showDraft && system?.openDecisions?.length && ["Studio", "Brand Bible", "Visual guidelines"].includes(currentView) ? <OpenDecisions decisions={system.openDecisions} busy={Boolean(busy)}
+        onAnswer={(id, answer) => command("decide", { id, answer })} /> : null}
+      {!guiding && showDraft && system && !system.openDecisions?.length && data.decisions?.some(({ at }) => at > (data.draft.builtAt || "")) && currentView !== "Semantic Cube" && currentView !== "Memory" ? <div className="byb-alert" role="status">
+        <span>Your answers are saved. Rebuild the draft to apply them.</span>
+        <button className="byb-primary" disabled={Boolean(busy)} onClick={() => void rewriteFromAnswers()}><Sparkles size={15} /> Rebuild draft with my answers</button></div> : null}
       {currentView === "Studio" && <>
         {guiding && guide?.status === "question" && <section className="byb-question">
           <form onSubmit={(event) => void submitAnswer(event)}>
@@ -411,6 +416,22 @@ function SectionEdit({ section, text, example, purpose, busy, onSave, onRevise }
   </div>;
 }
 
+// Choices the writer could not settle from the sources. The owner answers in a sentence or sets the
+// question aside; answers are used by the next draft.
+function OpenDecisions({ decisions, busy, onAnswer }: { decisions: NonNullable<BrandSystem["openDecisions"]>; busy: boolean; onAnswer: (id: string, answer: string) => Promise<unknown> }) {
+  const [answers, setAnswers] = useState<Record<string, string>>({});
+  return <section className="byb-decisions" aria-label="Open decisions">
+    <h2>Decisions only you can make</h2>
+    <p>Your creative director left these open instead of guessing. Answer in a sentence, or set a question aside.</p>
+    {decisions.map(({ id, area, question, why }) => <form key={id} onSubmit={(event) => { event.preventDefault(); void onAnswer(id, answers[id] || ""); }}>
+      <label className="byb-field"><span><small>{area}</small> {question}</span>{why && <em>{why}</em>}
+        <input value={answers[id] || ""} maxLength={1200} placeholder="Your answer" onChange={(event) => setAnswers((current) => ({ ...current, [id]: event.target.value }))} /></label>
+      <div className="byb-actions"><button className="byb-primary" disabled={busy || !answers[id]?.trim()}>Save answer</button>
+        <button type="button" className="byb-textlink" disabled={busy} onClick={() => void onAnswer(id, "")}>Set aside</button></div>
+    </form>)}
+  </section>;
+}
+
 // The "Before it goes out" questions, asked one at a time before a draft is approved. Each can be
 // answered or skipped; the answers are saved with the approved version.
 function ApprovalChecks({ questions, busy, onCancel, onApprove }: { questions: string[]; busy: boolean; onCancel: () => void; onApprove: (answers: { question: string; answer: string }[]) => void }) {
@@ -476,7 +497,7 @@ function BrandBible({ system, workspace, belief, sources, image, logo, version, 
   const audienceMessages = system.messaging?.audiences.map((message) => ({ ...message, promise: uniqueCopy(message.promise), proof: uniqueCopy(message.proof) }));
   const chapterCopy = new Map(sectionList.map(({ id }) => {
     const section = system.sections.find((item) => item.id === id);
-    return [id, section && { ...section, text: uniqueCopy(bibleChapterCopy(id, section.text, palette.palette)), example: uniqueCopy(bibleChapterCopy(id, section.example, palette.palette)) }] as const;
+    return [id, section && { ...section, text: uniqueCopy(bibleChapterCopy(id, section.text, palette.palette)), example: bibleChapterCopy(id, section.example, palette.palette) }] as const;
   }));
   return <article className={`byb-bible byb-type-${system.theme.typeStyle} byb-bible-${system.theme.layout} tw:overflow-hidden tw:rounded-2xl`} style={style}>
     <header className="byb-bible-header tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-3">
@@ -517,6 +538,7 @@ function BrandBible({ system, workspace, belief, sources, image, logo, version, 
         return <section key={item.id} className="byb-bible-section"><h3>{item.title}</h3><div>
           {text && <Editable {...edit} path={`sections.${item.id}.text`} value={system.sections.find(({ id }) => id === item.id)!.text} label={item.title}><p>{text}</p></Editable>}
           {example && <Editable {...edit} path={`sections.${item.id}.example`} value={system.sections.find(({ id }) => id === item.id)!.example} label="Example"><blockquote>{example}</blockquote></Editable>}
+          {item.id === "test" && system.checks.length > 0 && <ol className="byb-bible-checks">{system.checks.map((check) => <li key={check}>{check}</li>)}</ol>}
           <Sources records={sources.filter(({ id }) => section.sourceIds.includes(id))} /></div></section>;
       })}
         </Fragment>)}</div>

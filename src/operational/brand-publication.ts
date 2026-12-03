@@ -19,9 +19,11 @@ export function publicationCopy(value?: string) {
       (_, opening, word: string) => opening + (word === word.toLowerCase() ? word.charAt(0).toUpperCase() + word.slice(1) : word));
 }
 
+// Removes a sentence the page has already printed. Copy that quotes exact words is returned whole:
+// a quoted headline or example is a specimen, and cutting a sentence out of it changes what it shows.
 export function publicationEditor() {
   const printed = new Set<string>();
-  return (value?: string) => publicationCopy(value).split(/(?<=[.!?]) +(?=[\p{Lu}“"(])/u).filter((sentence) => {
+  return (value?: string) => /["“”‘]|(?:^|[\s(:])'\p{L}/u.test(value || "") ? publicationCopy(value) : publicationCopy(value).split(/(?<=[.!?]) +(?=[\p{Lu}“"(])/u).filter((sentence) => {
     const key = sentence.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
     if (!key || printed.has(key)) return false;
     printed.add(key);
@@ -78,18 +80,26 @@ export const paletteLabels = { primary: "Primary", secondary: "Secondary", accen
 export function publicationPalette(system: BrandSystem, saved: { role: PaletteRole; value: string }[] = []) {
   const entries = system.design?.palette?.length ? system.design.palette : saved.map((entry) => ({ ...entry, origin: "saved" as const, use: "" }));
   const palette = new Map<PaletteRole, PaletteEntry>(entries.filter(({ value }) => /^#[\da-f]{6}$/i.test(value)).map((entry) => [entry.role, entry]));
-  for (const role of ["paper", "ink", "accent"] as const) {
-    if (!palette.has(role)) palette.set(role, { role, value: system.theme[role], origin: "proposed", use: "" });
+  // A missing role is filled from the theme for drawing, but it only becomes a swatch when no other
+  // role already holds that colour. A proposed role that repeats another role's colour is dropped too.
+  const same = (left: string, right: string) => left.toLowerCase() === right.toLowerCase();
+  for (const [role, entry] of [...palette]) {
+    if (entry.origin === "proposed" && [...palette.values()].some((other) => other !== entry && other.origin !== "proposed" && same(other.value, entry.value))) palette.delete(role);
   }
-  const paper = palette.get("paper")!.value;
-  const ink = readableInk(palette.get("ink")!.value, paper);
-  const accent = palette.get("accent")!.value;
-  return { palette: [...palette.values()], ink, paper, accent };
+  const value = (role: "paper" | "ink" | "accent") => palette.get(role)?.value || system.theme[role];
+  for (const role of ["paper", "ink", "accent"] as const) {
+    if (!palette.has(role) && ![...palette.values()].some((entry) => same(entry.value, system.theme[role]))) palette.set(role, { role, value: system.theme[role], origin: "proposed", use: "" });
+  }
+  const paper = value("paper");
+  return { palette: [...palette.values()], ink: readableInk(value("ink"), paper), paper, accent: value("accent") };
 }
 
 export function colorDirection(entry: PaletteEntry, paper: string, ink: string) {
   const use = publicationCopy(entry.use);
-  if (!["paper", "ink"].includes(entry.role) && /\b(?:texts?|type|labels?|links?|captions?|headlines?|body copy|headings?)\b/i.test(use)) {
+  // Only a rule that asks for text in this colour is corrected. "Never text" already says the right thing,
+  // so clauses that forbid a use are set aside before looking.
+  const asked = use.replace(/\b(?:never|not|no|without|avoid|except|rather than|instead of|don['’]t|do not|isn['’]t|aren['’]t)\b[^.;]*/gi, "");
+  if (!["paper", "ink"].includes(entry.role) && /\b(?:texts?|type|labels?|links?|captions?|headlines?|body copy|headings?)\b/i.test(asked)) {
     const onInk = /\bon (?:a )?(?:dark|ink)\b/i.test(use);
     if (contrastRatio(entry.value, onInk ? ink : paper) < 4.5) return `Use ${paletteLabels[entry.role].toLowerCase()} for graphics or surfaces. Set small text, labels, and links in a pairing that reaches 4.5:1.`;
   }

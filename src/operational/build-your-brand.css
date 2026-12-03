@@ -440,3 +440,12 @@
   .byb-print-root .byb-guide-study--playing > * { opacity: 1 !important; transform: none !important; }
   .byb-print-root summary { list-style: none; }
 }
+
+/* Questions the writer left for the owner. */
+.byb-decisions { display: grid; gap: 14px; margin-bottom: 15px; padding: 16px; border: 1px solid var(--byb-line); border-left: 4px solid var(--byb-accent-ui); border-radius: 12px; background: var(--byb-panel); }
+.byb-decisions h2 { margin: 0; font-size: 17px; }
+.byb-decisions > p { margin: -8px 0 0; color: var(--byb-muted); }
+.byb-decisions form { display: grid; gap: 8px; padding-top: 12px; border-top: 1px solid var(--byb-line); }
+.byb-decisions small { margin-right: 6px; color: var(--byb-muted); font-weight: 650; text-transform: uppercase; letter-spacing: .05em; font-size: 10.5px; }
+.byb-decisions em { color: var(--byb-muted); font-style: normal; font-weight: 450; }
+.byb-bible-checks { display: grid; gap: 6px; margin: 10px 0 0; padding-left: 20px; }

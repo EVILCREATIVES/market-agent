@@ -113,7 +113,9 @@ export interface BrandVisualSystem {
   references: BrandReference[];
   composition: { grid: string; spacing: string; hierarchy: string; graphics: string; columns: number; gutter: number; margin: number };
   motion: { timing: string; transition: string; avoid: string };
-  applications: { format: string; headline: string; copy: string; rule: string; layout: BrandLayout; referenceId: string; artworkKind?: "photo" | "illustration" | "vector" }[];
+  /** Choices the writer left to the owner. */
+  openDecisions?: { question: string; why: string }[];
+  applications: { audience?: string; context?: string; format: string; headline: string; copy: string; rule: string; layout: BrandLayout; referenceId: string; artworkKind?: "photo" | "illustration" | "vector" }[];
 }
 
 export interface BrandSystem {
@@ -127,6 +129,8 @@ export interface BrandSystem {
     audiences: { audience: string; promise: string; proof: string; sourceIds: string[] }[];
   };
   review?: { observation: string; why: string; proposal: string }[];
+  /** Questions only the owner can settle, asked in the Studio. Answers feed the next draft. */
+  openDecisions?: { id: string; area: string; question: string; why: string }[];
   design?: BrandVisualSystem;
   depth?: { first: string; second: string; vertices: { term: BrandTerm; depth: "first" | "second"; name: string; expression: string }[] };
   theme: BrandTheme;
@@ -188,6 +192,8 @@ export interface BrandDraft {
   reviewed: string[];
   corrections?: Record<string, { text: string; example: string; mission?: string; manifesto?: string }>;
   foundation?: BrandFoundation;
+  /** When the current draft was written. */
+  builtAt?: string;
 }
 
 export interface BrandMethod {
@@ -207,6 +213,8 @@ export interface BrandBuilderData {
   focus: BrandFocus[];
   focusHistory?: BrandFocus[];
   memory: BrandLesson[];
+  /** The owner's answers to open decisions. */
+  decisions?: { question: string; answer: string; at: string }[];
   /** Links of Figma references removed from the guidelines. */
   hiddenReferences?: string[];
   guide?: {

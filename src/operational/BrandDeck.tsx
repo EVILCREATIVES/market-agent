@@ -106,7 +106,7 @@ export default function BrandDeck({ system, workspace, belief, version, artwork,
   if (design) add("split", <><div className="deck-split-copy"><span className="deck-kicker">Motion</span><h2>How the brand moves</h2>
     {rules([["Transition", design.motion.transition], ["Timing", design.motion.timing], ["Avoid", design.motion.avoid]])}</div>
     {storyboard ? <Picture src={storyboard} alt="Storyboard of the brand transition" /> : example && <div className="deck-study"><Study layout={example.application.layout} dark={false} logo={lightLogo} name={system.name} headline={example.application.headline} copy={example.application.copy} image={example.url} alt={example.name} /></div>}</>);
-  for (const { application, url, name } of studies) add("split", <><div className="deck-split-copy"><span className="deck-kicker">Application · {application.format}</span><h2>{application.headline}</h2><p>{application.copy}</p>
+  for (const { application, url, name } of studies) add("split", <><div className="deck-split-copy"><span className="deck-kicker">Application · {application.format}{application.audience ? ` · for ${application.audience}` : ""}</span><h2>{application.headline}</h2><p>{application.copy}</p>
     {rules([["Rule", application.rule]])}</div>{url ? <Picture src={url} alt={name} /> : <div className="deck-initial" aria-hidden="true">{system.name.slice(0, 1)}</div>}</>);
   if (system.checks.length) add("checks", <><span className="deck-kicker">Before it goes out</span><ol className={`deck-checks deck-fit-${system.checks.length > 5 ? "s" : "m"}`}>{system.checks.map((check) => {
     const answer = answers.find(({ question }) => question === check)?.answer;

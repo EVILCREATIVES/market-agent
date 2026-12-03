@@ -11,7 +11,7 @@ import { readBrandBuilderSources, requestStructuredObject } from "./agent.mjs";
 import { listProjectAssets } from "./assets.mjs";
 import { brandContextKey, projectBrandProjection, relevantBrandLessons, repeatedBrandFeedback } from "./brand-canon.mjs";
 import { adoptGeneratedBrandLogo } from "./brand-logos.mjs";
-import { brandArtworkCandidates, brandDesignMaterials, normalizeVisualGuide, paletteUpdates, useSavedBrandColors, visualGuideIsComplete } from "./brand-design.mjs";
+import { brandArtworkCandidates, brandDesignMaterials, normalizeVisualGuide, openDecisions, paletteUpdates, useSavedBrandColors, visualGuideIsComplete, visualGuideProblems } from "./brand-design.mjs";
 import { completeSemanticNetwork, nodeSemantics, normalizeSemanticDepth, semanticRelation, signForms, terms } from "./brand-semantics.mjs";
 import { consumeAiUsage } from "./billing.mjs";
 import { getPool, loadProjectForSectorResearch } from "./db.mjs";
@@ -64,12 +64,16 @@ const guidedDraftSchema = object({
   ...strings("brandName", "reality", "unknown"),
   foundation: foundationSchema,
   direction: object({ ...strings("title", "thesis", "payoff", "tradeoff", "proof"), focus: choice("first", "second", "both"), preview: previewSchema, theme: themeSchema }),
+  vocabulary: object({ ownedTerm: text, audienceTerms: list(text), internalTerms: list(text) }),
 });
+const decisionsSchema = list(object(strings("question", "why")));
 const bibleSchema = object({
   ...strings("name", "idea", "mission", "manifesto"),
   messaging: object({ ...strings("primary", "nameUse"), audiences: list(object({ ...strings("audience", "promise", "proof"), sourceIds: list(text) })) }),
   theme: themeSchema,
   review: list(object(strings("observation", "why", "proposal"))),
+  checks: list(text),
+  openDecisions: decisionsSchema,
   sections: list(object({ id: choice(...sections.map(({ id }) => id)), ...strings("text", "example"), sourceIds: list(text), meaning: meaningSchema })),
 });
 const expressionSchema = object({
@@ -100,7 +104,8 @@ const visualSchema = object({
   composition: object({ ...strings("grid", "spacing", "hierarchy", "graphics"),
     columns: { type: "integer" }, gutter: { type: "integer" }, margin: { type: "integer" } }),
   motion: object(strings("timing", "transition", "avoid")),
-  applications: list(object({ ...strings("format", "headline", "copy", "rule", "referenceId"), layout: choice("split", "poster", "editorial"), artworkKind: choice("photo", "illustration", "vector") })),
+  openDecisions: decisionsSchema,
+  applications: list(object({ ...strings("format", "audience", "context", "headline", "copy", "rule", "referenceId"), layout: choice("split", "poster", "editorial"), artworkKind: choice("photo", "illustration", "vector") })),
 });
 
 export function ensureBuilderTables(database) {
@@ -344,6 +349,26 @@ export function normalizeBrandFoundation(raw) {
   return { ...fields, axis, readings };
 }
 
+// The brand's words as data: the one word for what it makes, the words its audience uses, and the
+// working words that must stay out of audience-facing copy.
+export function normalizeVocabulary(raw) {
+  const terms = (value) => [...new Set(array(value).map((term) => clean(term, 40).toLowerCase()).filter((term) => term.length >= 4))].slice(0, 8);
+  const audienceTerms = terms(raw?.audienceTerms);
+  return { ownedTerm: clean(raw?.ownedTerm, 40), audienceTerms, internalTerms: terms(raw?.internalTerms).filter((term) => !audienceTerms.includes(term)) };
+}
+
+// Internal terms that appear in copy written for the audience.
+export function internalTermsUsed(vocabulary, copy) {
+  const text = copy.filter((entry) => typeof entry === "string").join("\n").toLowerCase();
+  return array(vocabulary?.internalTerms).filter((term) => new RegExp(`(?<![\\p{L}\\p{N}])${term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}])`, "u").test(text));
+}
+
+// Topics a section's title promises that its text never mentions.
+export function uncoveredTopics(section, copy) {
+  const text = copy.toLowerCase();
+  return Object.entries(section.covers || {}).filter(([, words]) => !words.some((word) => text.includes(word))).map(([topic]) => topic);
+}
+
 export function normalizeGuidedDraft(raw, brief, sources, corrections = {}) {
   const foundation = normalizeBrandFoundation(raw.foundation);
   const direction = {
@@ -360,7 +385,7 @@ export function normalizeGuidedDraft(raw, brief, sources, corrections = {}) {
   requireBrandEditorialScope([raw.reality, ...foundation.readings.flatMap(({ interpretation, consequence }) => [interpretation, consequence]),
     foundation.commitment, direction.proof, direction.tradeoff], [foundation.belief, foundation.origin, foundation.character, direction.thesis, direction.preview.headline, direction.preview.copy]);
   const discovery = { ...cleanObject(raw, ["brandName", "reality", "unknown"]), audience: "", axis: foundation.axis, directions: [direction], sources };
-  return { ...emptyBrandBuild().draft, brief, foundation, directionId: direction.id, discovery, corrections, dirty: true };
+  return { ...emptyBrandBuild().draft, brief, foundation, directionId: direction.id, discovery, corrections, dirty: true, vocabulary: normalizeVocabulary(raw.vocabulary) };
 }
 
 function interviewQuestion(index, env) {
@@ -447,7 +472,21 @@ function normalizeBrandBible(raw, draft, direction, { publication = false, check
   if (publication && (!messaging?.primary || !messaging.audiences.length || /\n/.test(messaging.primary))) {
     throw incompleteDraft(["Give the brand one primary line and a clear value proposition for each distinct audience."]);
   }
+  const checks = array(raw?.checks).map((check) => clean(check, 220)).filter(Boolean).slice(0, 8);
+  if (publication && checks.length < 3) throw incompleteDraft(["Return three to eight review questions in checks."]);
+  if (publication && !savedManifesto) {
+    const used = internalTermsUsed(draft.vocabulary, [manifesto, mission, messaging.primary, ...messaging.audiences.map(({ promise }) => promise)]);
+    if (used.length) throw incompleteDraft([`The mission, manifesto, primary line and audience promises are read by the audience. Replace these internal terms with the audience's own words: ${used.join(", ")}.`]);
+  }
   const drafted = chapters.filter(({ id }) => !draft.corrections?.[id]);
+  if (publication) {
+    const gaps = drafted.flatMap((chapter) => {
+      const section = sections.find(({ id }) => id === chapter.id);
+      const missing = uncoveredTopics(section, `${chapter.text} ${chapter.example}`);
+      return missing.length ? [`In “${section.title}”, cover ${missing.join(" and ")}. If the brand does not use it, say so in one plain sentence.`] : [];
+    });
+    if (gaps.length) throw incompleteDraft(gaps);
+  }
   if (publication && new Set(drafted.map(({ example }) => brandContextKey(example))).size !== drafted.length) {
     throw incompleteDraft(["Replace repeated examples with a concrete, distinct use case for each chapter."]);
   }
@@ -461,6 +500,8 @@ function normalizeBrandBible(raw, draft, direction, { publication = false, check
     theme: normalizeBrandTheme(raw.theme, direction.theme),
     sections: chapters,
     review,
+    ...(checks.length ? { checks } : {}),
+    openDecisions: openDecisions(raw?.openDecisions),
   };
 }
 
@@ -522,6 +563,30 @@ function normalizeBrandExpression(raw, draft, rich = false) {
 
 export function normalizeBrandSystem(raw, draft, direction, options) {
   return { ...normalizeBrandBible(raw, draft, direction, options), ...normalizeBrandExpression(raw, draft) };
+}
+
+// Everything the owner has told the writer: interview answers, then answers to open decisions.
+function ownerAnswers(data, guide = data.guide) {
+  return [...array(guide?.answers), ...array(data.decisions).map(({ question, answer }) => ({ topic: "decision", question, answer }))];
+}
+
+// The finished Brand Bible, cut down to what the Semantic Cube and the visual guidelines must agree with.
+function bibleBrief(bible, vocabulary) {
+  const rules = ["boundaries", "naming", "voice", "visual", "art", "design", "audience", "test"];
+  return {
+    idea: bible.idea, mission: bible.mission, primaryLine: bible.messaging?.primary, nameUse: bible.messaging?.nameUse,
+    audiences: array(bible.messaging?.audiences).map(({ audience, promise }) => ({ audience, promise })),
+    rules: bible.sections.filter(({ id }) => rules.includes(id)).map(({ id, text, example }) => ({ section: sectionFor(id)?.title || id, text, example })),
+    checks: bible.checks || [], vocabulary: vocabulary || null,
+  };
+}
+
+function mergeDecisions(foundation, ...groups) {
+  const all = [
+    ...(hasText(foundation?.openQuestion) ? [{ area: "Foundation", question: clean(foundation.openQuestion, 300), why: "" }] : []),
+    ...groups.flatMap(([area, entries]) => array(entries).map((entry) => ({ area, ...entry }))),
+  ];
+  return [...new Map(all.map((entry) => [brandContextKey(entry.question), { id: randomUUID(), ...entry }])).values()].slice(0, 6);
 }
 
 async function draftBrandWithModel({ task = "brand.foundation", system, payload, schema, maxTokens, effort = "medium", strict = true }, accessEnv) {
@@ -603,7 +668,7 @@ async function reason(action, account, workspace, data, body, database, env) {
       task: "brand.foundation",
       system: assembleSystemPrompt(accessEnv, "studio.composeFoundation"),
       payload: {
-        creatorAnswers: guide.answers, previousBrief: guide.background, project, sources, relationships, feedback,
+        creatorAnswers: ownerAnswers(data, guide), previousBrief: guide.background, project, sources, relationships, feedback,
         previous: data.draft.foundation || data.pendingFoundation?.foundation || null,
         previousDirection: data.draft.discovery?.directions.find((item) => item.id === data.draft.directionId) || null,
         corrections: data.draft.corrections,
@@ -637,7 +702,7 @@ async function reason(action, account, workspace, data, body, database, env) {
     }) }
     : draft.discovery;
   const payload = {
-    project, brief: draft.brief, creatorAnswers: data.guide?.answers || [], foundation: draft.foundation, axis: discovery.axis, relationships, direction, sources: discovery.sources,
+    project, brief: draft.brief, creatorAnswers: ownerAnswers(data), vocabulary: draft.vocabulary || null, foundation: draft.foundation, axis: discovery.axis, relationships, direction, sources: discovery.sources,
     previousAudience: clean(workspace.segmentation || workspace.audience, 1200), previousPositioning: clean(workspace.positioning, 1200),
     savedBrandVoice: clean(workspace.voice, 2000),
     corrections, feedback, pinnedArt: pinnedArt ? { theme: pinnedArt.theme, imageDirection: pinnedArt.preview.imagery } : null,
@@ -649,10 +714,11 @@ async function reason(action, account, workspace, data, body, database, env) {
   const materials = (candidate || visualEdit) && brandDesignMaterials(workspace, (await listProjectAssets(account.userId, workspace.id, env)
     .catch(() => ({ assets: [] }))).assets);
   const designTheme = materials && normalizeBrandTheme(useSavedBrandColors(chosenDirection.theme, materials.palette), chosenDirection.theme);
-  const prepareDesign = () => draftWithFeedback({
+  // `bible` is the finished Brand Bible the guidelines must agree with: its rules, audiences and words.
+  const prepareDesign = (bible = draft.system && bibleBrief(draft.system, draft.vocabulary)) => draftWithFeedback({
     task: "brand.guidelines",
     system: assembleSystemPrompt(accessEnv, "studio.composeGuidelines"),
-    payload: { project, creatorAnswers: payload.creatorAnswers, foundation: draft.foundation, direction: chosenDirection, materials, theme: designTheme, note },
+    payload: { project, creatorAnswers: payload.creatorAnswers, foundation: draft.foundation, direction: chosenDirection, materials, theme: designTheme, note, bible: bible || null },
     schema: visualSchema, maxTokens: 3000, effort: "low",
   }, accessEnv, feedback, (value) => [
     { section: "visual", text: `${value.style} ${value.rationale}` },
@@ -660,6 +726,8 @@ async function reason(action, account, workspace, data, body, database, env) {
   ], (value) => {
     const design = normalizeVisualGuide(value, materials, designTheme);
     if (!visualGuideIsComplete(design, materials)) throw incompleteDraft(["Complete the visual rules, exact type scale, palette uses, two distinct visual applications, and at least one grounded reference if available."]);
+    const problems = visualGuideProblems(design, array(bible?.audiences).map(({ audience }) => audience));
+    if (problems.length) throw incompleteDraft(problems);
     requireBrandEditorialScope([
       design.style, design.rationale, ...Object.values(design.logo), ...Object.values(design.photography), ...Object.values(design.composition), ...Object.values(design.motion),
       ...design.palette.map(({ use }) => use), ...design.references.map(({ observation }) => observation), ...design.applications.map(({ rule }) => rule),
@@ -678,21 +746,26 @@ async function reason(action, account, workspace, data, body, database, env) {
     .flatMap(({ preview }) => previewLines(cleanPreview(preview)));
   let system;
   if (candidate) {
-    const [bible, expression, design] = await Promise.all([
-      draftWithFeedback({
-        task: "brand.bible",
-        system: assembleSystemPrompt(accessEnv, "studio.composeBible"),
-        payload: { ...payload, materials }, schema: bibleSchema, maxTokens: 6500, effort: "low",
-      }, accessEnv, feedback, chapterLines, (value) => normalizeBrandBible(value, draftForValidation, chosenDirection, { publication: true, env: accessEnv })),
+    // The Brand Bible is written first. The Semantic Cube and the visual guidelines are then written
+    // against it, so a rule set in the Bible is never contradicted by the other two.
+    const bible = await draftWithFeedback({
+      task: "brand.bible",
+      system: assembleSystemPrompt(accessEnv, "studio.composeBible"),
+      payload: { ...payload, materials }, schema: bibleSchema, maxTokens: 6500, effort: "low",
+    }, accessEnv, feedback, chapterLines, (value) => normalizeBrandBible(value, draftForValidation, chosenDirection, { publication: true, env: accessEnv }));
+    const agreed = bibleBrief(bible, draft.vocabulary);
+    const [expression, design] = await Promise.all([
       draftWithFeedback({
         task: "brand.cube",
         system: assembleSystemPrompt(accessEnv, "studio.composeCube"),
-        payload: { project, creatorAnswers: payload.creatorAnswers, foundation: draft.foundation, relationships, direction: chosenDirection },
+        payload: { project, creatorAnswers: payload.creatorAnswers, foundation: draft.foundation, relationships, direction: chosenDirection, bible: agreed },
         schema: semanticSchema, maxTokens: 6500, effort: "low",
       }, accessEnv, feedback, expressionLines, (value) => normalizeBrandExpression(value, draftForValidation, true)),
-      prepareDesign(),
+      prepareDesign(agreed),
     ]);
-    system = { ...bible, ...expression, design, theme: { ...designTheme, direction: design.rationale } };
+    // One checklist: the Bible's questions are the ones used everywhere.
+    system = { ...bible, ...expression, checks: bible.checks || expression.checks, design, theme: { ...designTheme, direction: design.rationale },
+      openDecisions: mergeDecisions(draft.foundation, ["Brand Bible", bible.openDecisions], ["Visual guidelines", design.openDecisions]) };
   } else {
     const [revised, design] = await Promise.all([
       draftWithFeedback({
@@ -703,7 +776,8 @@ async function reason(action, account, workspace, data, body, database, env) {
         (value) => normalizeBrandSystem(value, draftForValidation, chosenDirection, { checkManifesto: !editedSection || editedSection.id === "purpose", env: accessEnv })),
       visualEdit ? prepareDesign() : draft.system?.design,
     ]);
-    system = { ...revised, design };
+    system = { ...revised, design, checks: revised.checks?.length ? revised.checks : draft.system?.checks || [],
+      openDecisions: editedSection ? draft.system?.openDecisions || [] : mergeDecisions(draft.foundation, ["Brand Bible", revised.openDecisions], ["Visual guidelines", design?.openDecisions]) };
   }
   if (editedSection && draft.system) {
     system.review = draft.system.review;
@@ -741,7 +815,7 @@ async function reason(action, account, workspace, data, body, database, env) {
     data.guide = { ...guide, status: "done" };
     data.pendingFoundation = null;
   }
-  data.draft = { ...draft, discovery, corrections, system, dirty: true, reviewed: editedSection ? brandChaptersAfterEdit(draft.reviewed, editedSection.id) : [] };
+  data.draft = { ...draft, discovery, corrections, system, dirty: true, builtAt: new Date().toISOString(), reviewed: editedSection ? brandChaptersAfterEdit(draft.reviewed, editedSection.id) : [] };
 }
 
 function brandPatch(system, workspace) {
@@ -981,6 +1055,13 @@ export async function brandBuilderRequest(account, projectId, body = {}, env = p
       ].slice(0, 150);
       if (data.approved) projectUpdate = {};
     }
+  } else if (action === "decide") {
+    // The owner answers, or sets aside, a question the writer left open. Answers are used by every later draft.
+    const open = array(draft.system?.openDecisions).find(({ id }) => id === body.id);
+    if (!open) throw fail("This question is no longer open. Reload to see the current draft.", 409);
+    const answer = clean(body.answer, 1200);
+    draft.system.openDecisions = draft.system.openDecisions.filter(({ id }) => id !== open.id);
+    if (answer) data.decisions = [{ question: open.question, answer, at }, ...array(data.decisions).filter(({ question }) => question !== open.question)].slice(0, 30);
   } else if (action === "add-reference") {
     const url = brandSourceUrl(clean(body.url, 600));
     if (!url || !/(^|\.)figma\.com$/i.test(new URL(url).hostname)) throw fail("Paste a link to a Figma file or frame.");

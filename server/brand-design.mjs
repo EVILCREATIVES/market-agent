@@ -59,8 +59,10 @@ export function normalizeVisualGuide(raw, materials, theme) {
   if (!raw) return null;
   const colorRules = new Map(list(raw.colors).map((entry) => [entry?.role, text(entry?.use)]));
   const palette = [...materials.palette];
+  // A role is filled from the theme only when the palette lacks it and no other role already holds that
+  // colour: one saved colour must not appear twice under two names.
   for (const [role, value] of [["primary", theme.accent], ["paper", theme.paper], ["ink", theme.ink]]) {
-    if (!palette.some((color) => color.role === role)) palette.push({ role, value, origin: "proposed" });
+    if (!palette.some((color) => color.role === role || color.value.toLowerCase() === String(value).toLowerCase())) palette.push({ role, value, origin: "proposed" });
   }
   const refs = new Map(materials.references.map((reference) => [reference.id, reference]));
   const references = [...new Map(list(raw.references).flatMap((entry) => {
@@ -89,9 +91,10 @@ export function normalizeVisualGuide(raw, materials, theme) {
       columns: numeric(raw.composition?.columns, 2, 12), gutter: numeric(raw.composition?.gutter, 4, 40), margin: numeric(raw.composition?.margin, 8, 72),
     },
     motion: ruleSet(raw.motion, ["timing", "transition", "avoid"]),
+    openDecisions: openDecisions(raw.openDecisions),
     applications: list(raw.applications).filter((entry) => text(entry?.format) && text(entry?.headline) && text(entry?.rule))
       .slice(0, 3).map((entry) => ({
-        ...ruleSet(entry, ["format", "headline", "copy", "rule"]),
+        ...ruleSet(entry, ["format", "headline", "copy", "rule", "audience", "context"]),
         layout: ["split", "poster", "editorial"].includes(entry.layout) ? entry.layout : theme.layout,
         artworkKind: ["photo", "illustration", "vector"].includes(entry.artworkKind) ? entry.artworkKind : undefined,
         referenceId: references.some(({ id }) => id === entry.referenceId) ? entry.referenceId : "",
@@ -99,10 +102,38 @@ export function normalizeVisualGuide(raw, materials, theme) {
   };
 }
 
+// Choices the writer could not settle from the sources, phrased as questions for the owner.
+export function openDecisions(value) {
+  return list(value).map((entry) => ({ question: text(entry?.question, 300), why: text(entry?.why, 300) })).filter(({ question }) => question).slice(0, 4);
+}
+
+// Display and Body are required; Caption is optional. One family may serve every role.
 export function visualGuideIsComplete(guide, materials) {
   return Boolean(guide?.style && guide.rationale && guide.palette.every(({ use }) => use)
-    && guide.typography.length === 3 && guide.typography.every(({ family, size, weight, lineHeight }) => family && size && weight && lineHeight)
+    && ["Display", "Body"].every((role) => guide.typography.some((rule) => rule.role === role))
+    && guide.typography.every(({ family, size, weight, lineHeight }) => family && size && weight && lineHeight)
     && [guide.logo, guide.photography, guide.composition, guide.motion].every((rules) => Object.values(rules).every(Boolean))
     && (!materials.references.length || guide.references.length)
     && new Set(guide.applications.map(({ format }) => format.toLowerCase())).size >= 2);
+}
+
+// Problems a complete guide can still have, as instructions for a second attempt.
+export function visualGuideProblems(guide, audiences = []) {
+  const problems = [];
+  const families = new Set(guide.typography.map(({ family }) => family.toLowerCase()));
+  if (families.size > 2) problems.push("Use one typeface family for every role, or two when the sources show a clearly separate display face. Do not give a role to a font just because it was detected.");
+  if (audiences.length) {
+    const known = (value) => audiences.some((audience) => audience.toLowerCase() === value.toLowerCase());
+    if (guide.applications.some(({ audience, context }) => !known(audience) || !context)) {
+      problems.push(`Name the audience and the context of every application study. Use one of these audiences exactly: ${audiences.join("; ")}.`);
+    } else if (audiences.length > 1 && new Set(guide.applications.map(({ audience }) => audience.toLowerCase())).size < 2) {
+      problems.push("Give different audiences their own application study, each with a headline and layout that suit that audience.");
+    }
+  }
+  const vague = /\b(?:decide by feel|not (?:yet )?verified|to be (?:decided|confirmed|defined)|tbd)\b/i;
+  if ([...Object.values(guide.logo), ...Object.values(guide.photography), ...Object.values(guide.motion), ...guide.typography.map(({ use }) => use),
+    ...guide.palette.map(({ use }) => use), guide.composition.grid, guide.composition.spacing].some((rule) => vague.test(rule))) {
+    problems.push("State each rule as a recommendation. Move every unresolved choice out of the rules and into openDecisions as a question the owner can answer.");
+  }
+  return problems;
 }
