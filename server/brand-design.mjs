@@ -85,7 +85,7 @@ export function normalizeVisualGuide(raw, materials, theme) {
     logo: ruleSet(raw.logo, ["clearSpace", "minimumSize", "placement", "background", "misuse"]),
     palette: palette.map((color) => ({ ...color, use: colorRules.get(color.role) || "" })),
     typography, references,
-    photography: ruleSet(raw.photography, ["subject", "lighting", "framing", "treatment", "avoid"]),
+    photography: { ...ruleSet(raw.photography, ["subject", "lighting", "framing", "treatment", "avoid"]), ...(text(raw.photography?.scene) ? { scene: text(raw.photography.scene) } : {}) },
     composition: {
       ...ruleSet(raw.composition, ["grid", "spacing", "hierarchy", "graphics"]),
       columns: numeric(raw.composition?.columns, 2, 12), gutter: numeric(raw.composition?.gutter, 4, 40), margin: numeric(raw.composition?.margin, 8, 72),
@@ -94,7 +94,7 @@ export function normalizeVisualGuide(raw, materials, theme) {
     openDecisions: openDecisions(raw.openDecisions),
     applications: list(raw.applications).filter((entry) => text(entry?.format) && text(entry?.headline) && text(entry?.rule))
       .slice(0, 3).map((entry) => ({
-        ...ruleSet(entry, ["format", "headline", "copy", "rule", "audience", "context"]),
+        ...ruleSet(entry, ["format", "headline", "copy", "rule", "audience", "context", "scene", "avoidInScene"]),
         layout: ["split", "poster", "editorial"].includes(entry.layout) ? entry.layout : theme.layout,
         artworkKind: ["photo", "illustration", "vector"].includes(entry.artworkKind) ? entry.artworkKind : undefined,
         referenceId: references.some(({ id }) => id === entry.referenceId) ? entry.referenceId : "",
@@ -140,6 +140,9 @@ export function visualGuideProblems(guide, audiences = []) {
     } else if (audiences.length > 1 && new Set(guide.applications.map(({ audience }) => audience.toLowerCase())).size < 2) {
       problems.push("Give different audiences their own application study, each with a headline and layout that suit that audience.");
     }
+  }
+  if (guide.applications.some(({ scene, artworkKind }) => artworkKind !== "vector" && !scene)) {
+    problems.push("Give every application study a scene: the picture described in concrete, visible terms for an image model.");
   }
   const vague = /\b(?:decide by feel|not (?:yet )?verified|to be (?:decided|confirmed|defined)|tbd)\b/i;
   if ([...Object.values(guide.logo), ...Object.values(guide.photography), ...Object.values(guide.motion), ...guide.typography.map(({ use }) => use),

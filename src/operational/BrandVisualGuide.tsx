@@ -5,9 +5,9 @@ import { apiFetch } from "../auth";
 import type { BrandReference, BrandSystem, PaletteRole } from "./brand-builder-types";
 import type { ProductWorkspace } from "./types";
 import { colorDirection, contrastRatio, figmaReferences, paletteLabels, proposedSpec, publicationPalette, typeSpecimen } from "./brand-publication";
-import type { ArtworkFormat, BrandArtwork, GeneratedArtwork } from "./brand-artwork";
+import type { ArtworkChoices, ArtworkFormat, ArtworkOptions, BrandArtwork, GeneratedArtwork } from "./brand-artwork";
 import { publicationLogos } from "./brand-publication-logo.mjs";
-import { LOGO_CONCEPTS, PHOTOGRAPHY_INDEX, STORYBOARD_INDEX } from "./brand-study-artwork.mjs";
+import { LOGO_CONCEPTS, PHOTOGRAPHY_INDEX, STORYBOARD_INDEX, illustrationIndex, type ArtworkStyle } from "./brand-study-artwork.mjs";
 
 const paletteRoles: Record<PaletteRole, { label: string; key: keyof ProductWorkspace["brand"] }> = {
   primary: { label: "Primary", key: "primaryColor" },
@@ -194,10 +194,12 @@ function FigmaReferences({ projectId, sources, hidden, busy, onAdd, onRemove }: 
   </section>;
 }
 
-export default function BrandVisualGuide({ system, workspace, onBrand, artwork, urlFor, generated, generating, artworkStatus, onGenerate, onAdoptLogo, onEdit, hiddenReferences = [], onAddReference, onRemoveReference, answers = [] }: {
+export default function BrandVisualGuide({ system, workspace, onBrand, artwork, urlFor, generated, generating, artworkStatus, onGenerate, onAdoptLogo, onEdit, hiddenReferences = [], onAddReference, onRemoveReference, answers = [], choices = {}, onChoose }: {
   /** Saves a corrected entry. Left out, the guide is read-only. */
   onEdit?: SaveEntry; hiddenReferences?: string[];
   onAddReference?: (url: string, label: string) => Promise<unknown>; onRemoveReference?: (url: string) => Promise<unknown>;
+  /** Which version of each picture the owner chose, and the action that saves a choice. */
+  choices?: ArtworkChoices; onChoose?: (index: number, style: ArtworkStyle) => Promise<unknown>;
   /** Answers given to the "Before it goes out" questions when this version was approved. */
   answers?: { question: string; answer: string }[];
   system: BrandSystem; workspace: ProductWorkspace; onBrand: () => void; artwork?: BrandArtwork;
@@ -248,6 +250,25 @@ export default function BrandVisualGuide({ system, workspace, onBrand, artwork, 
     return { application, index, reference, url: reference && urlFor(reference), dark, logo: dark ? darkLogo : lightLogo };
   });
   const example = studies.find(({ url }) => url) || studies[0];
+  // The realistic and the illustrated version of one picture, side by side, for the owner to pick.
+  const versions = (index: number, offered: ArtworkOptions | undefined) => {
+    const styles = (["photo", "illustration"] as const).map((style) => {
+      const slot = style === "photo" ? index : illustrationIndex(index);
+      const job = generated.filter((item) => item.index === slot).sort((a, b) => b.job.updatedAt.localeCompare(a.job.updatedAt))[0]?.job;
+      return { style, slot, job, reference: offered?.[style], label: style === "photo" ? "Realistic" : "Illustration" };
+    }).filter(({ job, reference }) => job || reference);
+    if (styles.length < 2 && !styles.some(({ style }) => style === "illustration")) return null;
+    const current = choices[index] || (offered?.photo ? "photo" : "illustration");
+    return <div className="byb-versions"><strong>{choices[index] ? "Your choice" : "Choose a version"}</strong><div>{styles.map(({ style, slot, job, reference, label }) => {
+      const url = reference && urlFor(reference);
+      return <figure key={style} className={current === style && url ? "chosen" : ""}>
+        {url ? <img src={url} alt={`${label} version`} loading="lazy" /> : <div className="byb-reference-empty">{job?.status === "failed" ? "Could not be made" : "Being made…"}</div>}
+        <figcaption><b>{label}</b>
+          {url && onChoose && (current === style && choices[index] ? <small>Selected</small> : <button type="button" className="byb-outline" disabled={generating} onClick={() => void onChoose(index, style)}>Use this one</button>)}
+          {(url || job?.status === "failed") && <button type="button" className="byb-textlink byb-regenerate" disabled={generating} onClick={() => void onGenerate(slot, "png")}><RotateCcw size={12} /> {url ? "Regenerate" : "Retry"}</button>}
+        </figcaption></figure>;
+    })}</div></div>;
+  };
   const regenerate = (index: number, label: string) => <button type="button" className="byb-textlink byb-regenerate" disabled={generating} onClick={() => void onGenerate(index, "png")}>
     <RotateCcw size={12} /> Regenerate {label}</button>;
   return <Lightbox className={`byb-guidelines byb-type-${system.theme.typeStyle}`} style={appearance}>
@@ -325,7 +346,7 @@ export default function BrandVisualGuide({ system, workspace, onBrand, artwork, 
           <RotateCcw size={13} /> Retry photography example
         </button>
       </div>}
-      {photoJob?.status === "complete" && regenerate(PHOTOGRAPHY_INDEX, "photography example")}
+      {versions(PHOTOGRAPHY_INDEX, artwork?.photographyOptions)}
       {references.length ? <Slideshow label="Photography examples">{references.map((reference) => {
           const url = urlFor(reference);
           return <figure key={reference.id} id={`byb-reference-${reference.id}`}>
@@ -385,7 +406,7 @@ export default function BrandVisualGuide({ system, workspace, onBrand, artwork, 
               <Editable path={`design.applications.${index}.rule`} value={application.rule} label="Rule" onSave={onEdit} busy={generating} />
               <Editable hideValue path={`design.applications.${index}.headline`} value={application.headline} label="Headline" onSave={onEdit} busy={generating} />
               <Editable hideValue path={`design.applications.${index}.copy`} value={application.copy} label="Copy" onSave={onEdit} busy={generating} />
-              {reference?.source === "generated" && regenerate(index, "image")}
+              {versions(index, artwork?.applicationOptions[index])}
               {reference && <a href={`#byb-reference-${reference.id}`}>{reference.source === "generated" ? "Generated artwork" : "View the image reference"}</a>}
               {generated.some((item) => item.index === index) && <div className="byb-study-tools">{generated.filter((item) => item.index === index).map(({ format, job }) => {
                 const label = format === "svg" ? "SVG" : "image";

@@ -463,3 +463,13 @@
 .byb-decision-options button { display: inline-flex; align-items: center; gap: 7px; padding: 6px 11px; border: 1px solid var(--byb-line); border-radius: 999px; background: #fff; color: var(--byb-text); font: inherit; font-size: 13px; cursor: pointer; }
 .byb-decision-options button[aria-pressed="true"] { border-color: var(--byb-accent-ui); box-shadow: 0 0 0 1px var(--byb-accent-ui); }
 .byb-decision-options i { width: 14px; height: 14px; border-radius: 50%; border: 1px solid rgb(0 0 0 / .2); }
+
+/* Realistic and illustrated versions of one picture. */
+.byb-versions { display: grid; gap: 8px; margin: 10px 0; }
+.byb-versions > div { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.byb-versions figure { margin: 0; border: 1px solid var(--byb-line); border-radius: 8px; overflow: hidden; }
+.byb-versions figure.chosen { border-color: var(--byb-accent-ui); box-shadow: 0 0 0 2px var(--byb-accent-ui); }
+.byb-versions img { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: contain; background: #efeee9; }
+.byb-versions figcaption { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 8px 10px; font-size: 12.5px; }
+.byb-versions figcaption small { color: var(--byb-accent-ui); font-weight: 700; }
+.byb-versions figcaption .byb-outline { padding: 4px 9px; font-size: 12px; min-height: 0; }

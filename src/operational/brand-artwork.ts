@@ -2,7 +2,11 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { apiFetch } from "../auth";
 import type { BrandReference, BrandSystem } from "./brand-builder-types";
 import type { MediaJob, ProductWorkspace } from "./types";
-import { PHOTOGRAPHY_INDEX, selectPhotographyReference, selectStudyReferences, type BrandArtworkCandidate } from "./brand-study-artwork.mjs";
+import { PHOTOGRAPHY_INDEX, illustrationIndex, selectPhotographyReference, selectStudyReferences, type ArtworkStyle, type BrandArtworkCandidate } from "./brand-study-artwork.mjs";
+
+export type ArtworkChoices = Record<string, ArtworkStyle>;
+/** The two generated versions of one picture. */
+export type ArtworkOptions = Partial<Record<ArtworkStyle, BrandReference>>;
 
 export type ArtworkFormat = "png" | "svg";
 export type GeneratedArtwork = { index: number; format: ArtworkFormat; job: MediaJob };
@@ -13,9 +17,12 @@ export interface BrandArtwork {
   logo?: BrandReference;
   references: BrandReference[];
   applicationImages: (BrandReference | undefined)[];
+  /** Per application study, the realistic and illustrated versions on offer; empty when a library image is used. */
+  applicationOptions: ArtworkOptions[];
+  photographyOptions: ArtworkOptions;
 }
 
-export function selectBrandArtwork(system: BrandSystem, catalog?: ArtworkCatalog): BrandArtwork {
+export function selectBrandArtwork(system: BrandSystem, catalog?: ArtworkCatalog, choices: ArtworkChoices = {}): BrandArtwork {
   const { candidates, generated = [], suppliedLogo } = catalog || {};
   const saved = system.design?.references || [];
   const current = candidates && new Set(candidates.map(({ id }) => id));
@@ -28,14 +35,20 @@ export function selectBrandArtwork(system: BrandSystem, catalog?: ArtworkCatalog
     const produced = generated.filter((item) => item.index === index && item.job.status === "complete" && item.job.assetUrl.startsWith("/api/media-asset?") && item.job.mimeType.startsWith("image/"))
       .sort((a, b) => b.job.updatedAt.localeCompare(a.job.updatedAt))[0]?.job;
     if (produced) {
-      return { id: produced.id, name: index === PHOTOGRAPHY_INDEX ? "Photography study" : produced.title, source: "generated" as const, observation: "Generated artwork", url: produced.assetUrl };
+      return { id: produced.id, name: index === PHOTOGRAPHY_INDEX || index === illustrationIndex(PHOTOGRAPHY_INDEX) ? "Imagery example" : produced.title, source: "generated" as const, observation: "Generated artwork", url: produced.assetUrl };
     }
   }
-  const applicationImages = selectStudyReferences(system, candidates).map((reference, index) => reference || generatedReference(index));
-  const photography = selectPhotographyReference(system, candidates) || generatedReference(PHOTOGRAPHY_INDEX);
+  const options = (index: number): ArtworkOptions => ({ photo: generatedReference(index), illustration: generatedReference(illustrationIndex(index)) });
+  const chosen = (index: number, offered: ArtworkOptions) => offered[choices[index]] || offered.photo || offered.illustration;
+  const assigned = selectStudyReferences(system, candidates);
+  const applicationOptions = assigned.map((reference, index) => reference ? {} : options(index));
+  const applicationImages = assigned.map((reference, index) => reference || chosen(index, applicationOptions[index]));
+  const suppliedPhotography = selectPhotographyReference(system, candidates);
+  const photographyOptions = suppliedPhotography ? {} : options(PHOTOGRAPHY_INDEX);
+  const photography = suppliedPhotography || chosen(PHOTOGRAPHY_INDEX, photographyOptions);
   const cover = existingCover || photography || applicationImages.find(Boolean);
   const additions = [photography, cover, ...applicationImages].filter((item): item is BrandReference => Boolean(item));
-  return { cover, logo: suppliedLogo, applicationImages, references: [...new Map([...additions, ...references].map((reference) => [reference.id, reference])).values()] };
+  return { cover, logo: suppliedLogo, applicationImages, applicationOptions, photographyOptions, references: [...new Map([...additions, ...references].map((reference) => [reference.id, reference])).values()] };
 }
 
 export async function loadLibraryImage(id: string, signal?: AbortSignal) {
@@ -59,7 +72,7 @@ export async function loadBrandArtwork(projectId: string, version: number, signa
   return await response.json() as ArtworkCatalog;
 }
 
-export function useBrandArtwork(system: BrandSystem | null | undefined, workspace: ProductWorkspace, version: number) {
+export function useBrandArtwork(system: BrandSystem | null | undefined, workspace: ProductWorkspace, version: number, choices?: ArtworkChoices) {
   const enabled = Boolean(system);
   const key = `${workspace.id}:${version}`;
   const [loaded, setLoaded] = useState<{ key: string; catalog: ArtworkCatalog }>();
@@ -83,7 +96,7 @@ export function useBrandArtwork(system: BrandSystem | null | undefined, workspac
     const interval = window.setInterval(() => void refreshArtwork(controller.signal).catch(() => undefined), 8000);
     return () => { controller.abort(); window.clearInterval(interval); };
   }, [waiting, refreshArtwork]);
-  const artwork = useMemo(() => system && selectBrandArtwork(system, catalog), [system, catalog]);
+  const artwork = useMemo(() => system && selectBrandArtwork(system, catalog, choices), [system, catalog, choices]);
   const libraryIds = JSON.stringify([...new Set([...(artwork?.references || []), artwork?.logo]
     .flatMap((item) => item?.source === "library" ? [item.id] : []))].sort());
   useEffect(() => {

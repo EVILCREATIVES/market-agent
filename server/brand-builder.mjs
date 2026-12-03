@@ -5,7 +5,7 @@ import { createHash, randomUUID } from "node:crypto";
 import questions from "../src/operational/brand-builder-questions.json" with { type: "json" };
 import sections from "../src/operational/brand-builder-sections.json" with { type: "json" };
 import relationships from "../src/operational/brand-relationships.json" with { type: "json" };
-import { brandStudyFormat, LOGO_CONCEPTS, PHOTOGRAPHY_INDEX, STORYBOARD_INDEX, selectPhotographyReference, selectStudyReferences } from "../src/operational/brand-study-artwork.mjs";
+import { artworkSlot, brandStudyFormat, illustrationIndex, LOGO_CONCEPTS, PHOTOGRAPHY_INDEX, STORYBOARD_INDEX, selectPhotographyReference, selectStudyReferences } from "../src/operational/brand-study-artwork.mjs";
 import { libraryBrandLogo, publicationLogos } from "../src/operational/brand-publication-logo.mjs";
 import { readBrandBuilderSources, requestStructuredObject } from "./agent.mjs";
 import { listProjectAssets } from "./assets.mjs";
@@ -99,13 +99,13 @@ const visualSchema = object({
   colors: list(object({ role: choice("primary", "secondary", "accent", "paper", "ink"), use: text })),
   typography: list(object({ role: choice("Display", "Body", "Caption"), ...strings("family", "use"),
     size: { type: "integer" }, weight: { type: "integer" }, lineHeight: { type: "number" } })),
-  photography: object(strings("subject", "lighting", "framing", "treatment", "avoid")),
+  photography: object(strings("subject", "lighting", "framing", "treatment", "avoid", "scene")),
   references: list(object(strings("id", "observation"))),
   composition: object({ ...strings("grid", "spacing", "hierarchy", "graphics"),
     columns: { type: "integer" }, gutter: { type: "integer" }, margin: { type: "integer" } }),
   motion: object(strings("timing", "transition", "avoid")),
   openDecisions: decisionsSchema,
-  applications: list(object({ ...strings("format", "audience", "context", "headline", "copy", "rule", "referenceId"), layout: choice("split", "poster", "editorial"), artworkKind: choice("photo", "illustration", "vector") })),
+  applications: list(object({ ...strings("format", "audience", "context", "headline", "copy", "rule", "scene", "avoidInScene", "referenceId"), layout: choice("split", "poster", "editorial"), artworkKind: choice("photo", "illustration", "vector") })),
 });
 
 export function ensureBuilderTables(database) {
@@ -839,23 +839,30 @@ function brandStudyArtwork(system, index) {
   if (!system) return null;
   const design = system?.design;
   const logo = LOGO_CONCEPTS.find((item) => item.index === index);
-  const reference = index === PHOTOGRAPHY_INDEX;
-  const study = logo ? { format: logo.name, headline: system.name, rule: logo.direction, layout: "split", artworkKind: "vector" }
+  const { base, style } = artworkSlot(index);
+  const reference = base === PHOTOGRAPHY_INDEX;
+  // What the picture must show, written for an image model, and what the product actually does.
+  const product = system.sections?.find(({ id }) => id === "reality")?.text || "";
+  const pictured = logo ? { format: logo.name, headline: system.name, rule: logo.direction, layout: "split", artworkKind: "vector" }
     : index === STORYBOARD_INDEX ? design?.motion?.transition ? {
       format: "Motion storyboard", headline: "A storyboard of four numbered frames, read left to right, showing one brand transition from its first moment to its last.",
       copy: [design.motion.transition, design.motion.timing].filter(Boolean).join(" "),
       rule: "Draw four equal frames in one row with thin borders and the numerals 1 to 4 beneath them. Each frame shows the same layout one step further along the transition. No other text. Avoid: " + (design.motion.avoid || "abrupt effects"),
       layout: "poster", artworkKind: "illustration",
     } : null
-    : reference ? { format: "Photography reference", headline: system.idea, copy: system.guidelines?.imagery, rule: design?.photography?.subject, layout: "poster", artworkKind: "photo" }
-      : design?.applications?.[index];
-  if (!study) return null;
+    : reference ? { format: "Imagery example", headline: system.idea, copy: system.guidelines?.imagery, rule: design?.photography?.subject, layout: "poster",
+      scene: design?.photography?.scene, avoidInScene: design?.photography?.avoid }
+      : design?.applications?.[base];
+  if (!pictured) return null;
+  const twoStyles = !logo && index !== STORYBOARD_INDEX && (reference || brandStudyFormat(pictured) === "png");
+  if (style === "illustration" && !twoStyles) return null;
+  const study = twoStyles ? { ...pictured, artworkKind: style, product } : pictured;
   const signature = createHash("sha256").update(JSON.stringify([index, system.name, system.idea, system.theme, design?.style, design?.palette, design?.photography, study])).digest("hex");
   return { study, signature, logo };
 }
 
 function publicationArtworkIndices(system) {
-  return system ? [...(system.design?.applications || []).map((_, index) => index), PHOTOGRAPHY_INDEX, ...(system.design?.motion?.transition ? [STORYBOARD_INDEX] : []), ...LOGO_CONCEPTS.map(({ index }) => index)] : [];
+  return system ? [...(system.design?.applications || []).flatMap((_, index) => [index, illustrationIndex(index)]).filter((index) => brandStudyArtwork(system, index)), PHOTOGRAPHY_INDEX, illustrationIndex(PHOTOGRAPHY_INDEX), ...(system.design?.motion?.transition ? [STORYBOARD_INDEX] : []), ...LOGO_CONCEPTS.map(({ index }) => index)] : [];
 }
 
 export function missingArtworkSlots(system, workspace, assets) {
@@ -863,9 +870,11 @@ export function missingArtworkSlots(system, workspace, assets) {
   const candidates = brandArtworkCandidates(workspace, assets);
   const assigned = selectStudyReferences(system, candidates);
   const studies = system.design?.applications || [];
-  const slots = studies.flatMap((study, index) => assigned[index] ? [] : [{ index, format: brandStudyFormat(study) }]);
-  if (!selectPhotographyReference(system, candidates) && !studies.some(({ artworkKind }) => artworkKind === "photo")) {
-    slots.push({ index: PHOTOGRAPHY_INDEX, format: "png" });
+  // A picture study gets a realistic and an illustrated version, for the owner to choose between.
+  const slots = studies.flatMap((study, index) => assigned[index] ? [] : brandStudyFormat(study) === "svg" ? [{ index, format: "svg" }]
+    : [{ index, format: "png" }, { index: illustrationIndex(index), format: "png" }]);
+  if (!selectPhotographyReference(system, candidates)) {
+    slots.push({ index: PHOTOGRAPHY_INDEX, format: "png" }, { index: illustrationIndex(PHOTOGRAPHY_INDEX), format: "png" });
   }
   if (system.design?.motion?.transition) slots.push({ index: STORYBOARD_INDEX, format: "png" });
   if (!publicationLogos(workspace.brand).length && !libraryBrandLogo(workspace, assets)) {
@@ -883,9 +892,9 @@ export function buildStudyArtworkPrompt(system, study, format, logo, env) {
   })
     : instruction(env, "studio.artwork", {
       mediaDirection: vector ? instruction(env, "studio.vectorDirection") : instruction(env, "studio.rasterDirection", {
-        format: study.artworkKind === "illustration" ? "illustration" : "photo-style image",
+        format: study.artworkKind === "illustration" ? "illustration, drawn or painted in one distinct hand" : "photorealistic image; an imagined scene is still rendered as if a camera had been there",
       }),
-      brandDetails: JSON.stringify({ brand: system.name, idea: system.idea, style: art?.style, direction: art?.rationale || system.theme.direction, colors: art?.palette, photography: art?.photography, composition: art?.composition, use: study.format, subject: [study.headline, study.copy].filter(Boolean).join(" "), rule: study.rule }),
+      brandDetails: JSON.stringify({ whatTheBrandDoes: study.product, scene: study.scene, mustNotShow: study.avoidInScene, brand: system.name, idea: system.idea, style: art?.style, direction: art?.rationale || system.theme.direction, colors: art?.palette, photography: art?.photography, composition: art?.composition, use: study.format, subject: [study.headline, study.copy].filter(Boolean).join(" "), rule: study.rule }),
     });
 }
 
@@ -1055,6 +1064,11 @@ export async function brandBuilderRequest(account, projectId, body = {}, env = p
       ].slice(0, 150);
       if (data.approved) projectUpdate = {};
     }
+  } else if (action === "choose-artwork") {
+    // The owner picks the realistic or the illustrated version of one picture.
+    const index = Number(body.index);
+    if (!Number.isInteger(index) || index < PHOTOGRAPHY_INDEX || index >= 100 || !["photo", "illustration"].includes(body.style)) throw fail("Choose one of the two versions of a picture.");
+    data.artChoices = { ...data.artChoices, [index]: body.style };
   } else if (action === "decide") {
     // The owner answers, or sets aside, a question the writer left open. Answers are used by every later draft.
     const open = array(draft.system?.openDecisions).find(({ id }) => id === body.id);

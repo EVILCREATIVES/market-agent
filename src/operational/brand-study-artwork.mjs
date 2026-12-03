@@ -4,6 +4,12 @@ const filler = new Set(["brand", "design", "layout", "artwork", "image", "visual
 export const PHOTOGRAPHY_INDEX = -1;
 // A generated four-frame storyboard of the brand transition, shown under Layout and motion.
 export const STORYBOARD_INDEX = -5;
+// Every picture is made twice, as a realistic image and as an illustration, and the owner picks one.
+// The illustrated version of a slot has its own index: studies 0, 1, 2 become 100, 101, 102.
+export const PHOTOGRAPHY_ILLUSTRATION_INDEX = -6;
+export const illustrationIndex = (index) => index === PHOTOGRAPHY_INDEX ? PHOTOGRAPHY_ILLUSTRATION_INDEX : index + 100;
+export const artworkSlot = (index) => index === PHOTOGRAPHY_ILLUSTRATION_INDEX ? { base: PHOTOGRAPHY_INDEX, style: "illustration" }
+  : index >= 100 ? { base: index - 100, style: "illustration" } : { base: index, style: "photo" };
 export const LOGO_CONCEPTS = [
   { index: -2, name: "Wordmark", direction: "Create a distinctive lettering treatment of the exact brand name. Use editable vector outlines for the letters." },
   { index: -3, name: "Lettermark", direction: "Build a compact mark from the meaningful initial or initials of the exact brand name. Draw the letters as vector outlines." },

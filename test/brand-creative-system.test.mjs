@@ -83,10 +83,11 @@ test("older guides get photo and logo slots only when the project has no suitabl
   const logo = { ...photo, id: "logo", name: "North_Studio_Wordmark.svg", mimeType: "image/svg+xml" };
   const favicon = { ...logo, id: "icon", name: "North_Studio_Logo_Favicon.svg" };
   const missing = missingArtworkSlots(system, project, [favicon]);
-  assert.equal(missing.filter(({ format }) => format === "png").length, 1);
+  // The imagery example is made twice: once realistic, once illustrated.
+  assert.equal(missing.filter(({ format }) => format === "png").length, 2);
   assert.equal(new Set(missing.filter(({ format }) => format === "svg").map(({ signature }) => signature)).size, 3);
   assert.deepEqual(missingArtworkSlots(system, project, [photo, logo]), []);
-  assert.deepEqual(missingArtworkSlots(system, project, [logo]).map(({ format }) => format), ["png"]);
+  assert.deepEqual(missingArtworkSlots(system, project, [logo]).map(({ format }) => format), ["png", "png"]);
   const brand = { logoDataUrl: "https://example.test/legacy.png", logoVariants: [
     { id: "email", usage: "email", url: "https://example.test/email.png" },
     { id: "primary", usage: "primary", url: "/api/brand-logo?token=example" },
@@ -228,13 +229,13 @@ test("brand writing checks: vocabulary, section coverage, typeface consolidation
     logo: { misuse: "Never stretch it." }, photography: { subject: "Venue worlds." }, motion: { timing: "Calm and unhurried." },
     palette: [{ use: "Rules only." }], composition: { grid: "Two halves.", spacing: "Generous." },
     typography: [{ family: "Inter", use: "Headlines" }, { family: "Inter", use: "Body" }],
-    applications: [{ audience: "Visitors", context: "At the exit" }, { audience: "Venues", context: "Sales deck" }],
+    applications: [{ audience: "Visitors", context: "At the exit", scene: "A child rides a dinosaur." }, { audience: "Venues", context: "Sales deck", scene: "A curator at a desk." }],
   };
   assert.deepEqual(visualGuideProblems(guide, ["Visitors", "Venues"]), []);
   const three = [...guide.typography, { family: "DM Sans", use: "Captions" }, { family: "Instrument Sans", use: "Display" }];
   assert.match(visualGuideProblems({ ...guide, typography: three }, [])[0], /one typeface family/);
   assert.match(visualGuideProblems({ ...guide, applications: guide.applications.map((entry) => ({ ...entry, audience: "Visitors" })) }, ["Visitors", "Venues"])[0], /different audiences/);
-  assert.match(visualGuideProblems({ ...guide, applications: [{ audience: "", context: "" }] }, ["Visitors"])[0], /Name the audience/);
+  assert.match(visualGuideProblems({ ...guide, applications: [{ audience: "", context: "", scene: "A scene." }] }, ["Visitors"])[0], /Name the audience/);
   assert.match(visualGuideProblems({ ...guide, motion: { timing: "Decide by feel once tested." } }, [])[0], /openDecisions/);
 });
 
@@ -242,4 +243,16 @@ test("a saved colour is never shown twice under two roles", () => {
   const materials = { palette: [{ role: "accent", value: "#8B9E8A", origin: "saved" }], fonts: [], references: [] };
   const design = normalizeVisualGuide({ colors: [] }, materials, { accent: "#8b9e8a", paper: "#ffffff", ink: "#111111", layout: "split" });
   assert.deepEqual(design.palette.map(({ role }) => role), ["accent", "paper", "ink"]);
+});
+
+test("each picture study is produced as a realistic image and as an illustration", async () => {
+  const { missingArtworkSlots } = await import("../server/brand-builder.mjs");
+  const { artworkSlot, illustrationIndex } = await import("../src/operational/brand-study-artwork.mjs");
+  assert.deepEqual([artworkSlot(1), artworkSlot(101), artworkSlot(-6)], [{ base: 1, style: "photo" }, { base: 1, style: "illustration" }, { base: -1, style: "illustration" }]);
+  const system = { name: "LUMEN", idea: "Step inside.", theme: {}, sections: [{ id: "reality", text: "A visitor adds a selfie." }], guidelines: {},
+    design: { photography: { subject: "Venue worlds", scene: "A child rides a living brachiosaurus." }, motion: {},
+      applications: [{ format: "Poster", headline: "Ride it", rule: "One image", scene: "A child on a dinosaur", artworkKind: "photo" }, { format: "Icon set", headline: "Icons", rule: "Line icons", artworkKind: "vector" }] } };
+  const slots = missingArtworkSlots(system, { brand: { logoDataUrl: "data:image/png;base64,AA" }, sourceMedia: [] }, []);
+  assert.deepEqual(slots.map(({ index, format }) => [index, format]), [[0, "png"], [100, "png"], [1, "svg"], [-1, "png"], [illustrationIndex(-1), "png"]]);
+  assert.equal(new Set(slots.map(({ signature }) => signature)).size, slots.length);
 });

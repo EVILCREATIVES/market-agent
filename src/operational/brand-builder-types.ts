@@ -109,13 +109,13 @@ export interface BrandVisualSystem {
   logo: { clearSpace: string; minimumSize: string; placement: string; background: string; misuse: string };
   palette: { role: PaletteRole; value: string; origin: "confirmed" | "saved" | "proposed"; use: string }[];
   typography: { role: string; family: string; origin: "saved" | "proposed"; use: string; weight: number; size: number; lineHeight: number }[];
-  photography: { subject: string; lighting: string; framing: string; treatment: string; avoid: string };
+  photography: { subject: string; lighting: string; framing: string; treatment: string; avoid: string; /** One example picture, described for an image model. */ scene?: string };
   references: BrandReference[];
   composition: { grid: string; spacing: string; hierarchy: string; graphics: string; columns: number; gutter: number; margin: number };
   motion: { timing: string; transition: string; avoid: string };
   /** Choices the writer left to the owner. */
   openDecisions?: { question: string; why: string; options?: string[] }[];
-  applications: { audience?: string; context?: string; format: string; headline: string; copy: string; rule: string; layout: BrandLayout; referenceId: string; artworkKind?: "photo" | "illustration" | "vector" }[];
+  applications: { /** The picture, described for an image model, and what must not appear in it. */ scene?: string; avoidInScene?: string; audience?: string; context?: string; format: string; headline: string; copy: string; rule: string; layout: BrandLayout; referenceId: string; artworkKind?: "photo" | "illustration" | "vector" }[];
 }
 
 export interface BrandSystem {
@@ -213,6 +213,8 @@ export interface BrandBuilderData {
   focus: BrandFocus[];
   focusHistory?: BrandFocus[];
   memory: BrandLesson[];
+  /** For each picture (by slot index), whether the owner chose the realistic or the illustrated version. */
+  artChoices?: Record<string, "photo" | "illustration">;
   /** The owner's answers to open decisions. */
   decisions?: { question: string; answer: string; at: string }[];
   /** Links of Figma references removed from the guidelines. */
