@@ -103,8 +103,13 @@ export function normalizeVisualGuide(raw, materials, theme) {
 }
 
 // Choices the writer could not settle from the sources, phrased as questions for the owner.
+// Asset housekeeping (file names, locations, owners) is not a brand decision and is never asked.
+const housekeeping = /\b(?:file (?:name|location|path)|where (?:is|are|does|do)\b.*\b(?:stored|live|kept|saved)|who owns|folder|naming convention)\b/i;
 export function openDecisions(value) {
-  return list(value).map((entry) => ({ question: text(entry?.question, 300), why: text(entry?.why, 300) })).filter(({ question }) => question).slice(0, 4);
+  return list(value).map((entry) => ({
+    question: text(entry?.question, 300), why: text(entry?.why, 300),
+    options: list(entry?.options).map((option) => text(option, 90)).filter(Boolean).slice(0, 4),
+  })).filter(({ question }) => question && !housekeeping.test(question)).slice(0, 4);
 }
 
 // Display and Body are required; Caption is optional. One family may serve every role.

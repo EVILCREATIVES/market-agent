@@ -114,7 +114,7 @@ export interface BrandVisualSystem {
   composition: { grid: string; spacing: string; hierarchy: string; graphics: string; columns: number; gutter: number; margin: number };
   motion: { timing: string; transition: string; avoid: string };
   /** Choices the writer left to the owner. */
-  openDecisions?: { question: string; why: string }[];
+  openDecisions?: { question: string; why: string; options?: string[] }[];
   applications: { audience?: string; context?: string; format: string; headline: string; copy: string; rule: string; layout: BrandLayout; referenceId: string; artworkKind?: "photo" | "illustration" | "vector" }[];
 }
 
@@ -130,7 +130,7 @@ export interface BrandSystem {
   };
   review?: { observation: string; why: string; proposal: string }[];
   /** Questions only the owner can settle, asked in the Studio. Answers feed the next draft. */
-  openDecisions?: { id: string; area: string; question: string; why: string }[];
+  openDecisions?: { id: string; area: string; question: string; why: string; options?: string[] }[];
   design?: BrandVisualSystem;
   depth?: { first: string; second: string; vertices: { term: BrandTerm; depth: "first" | "second"; name: string; expression: string }[] };
   theme: BrandTheme;

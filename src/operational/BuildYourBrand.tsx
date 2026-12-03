@@ -159,6 +159,8 @@ export default function BuildYourBrand({ workspace, onWorkspaceUpdate, sources, 
     : artwork?.logo ? { url: urlFor(artwork.logo), dark: false } : undefined;
   const draftReady = Boolean(system && data?.draft.dirty);
   const canApprove = draftReady && showDraft && Boolean(foundation);
+  // Housekeeping questions (file names, locations, owners) from older drafts are not shown.
+  const openDecisions = (system?.openDecisions || []).filter(({ question }) => !/\b(?:file (?:name|location|path)|who owns|folder)\b/i.test(question));
   // Corrections are written to the draft, so they are offered only when the page shows what the draft holds.
   const canEdit = Boolean(system) && !guiding && (showDraft || !data?.draft.dirty);
   const image = artwork?.cover ? urlFor(artwork.cover) : workspace.sourceMedia.find((item) => item.kind === "image" && item.recommendation === "reuse" && !/logo|icon|favicon/i.test(`${item.name} ${item.role}`) && /^https?:\/\//i.test(item.url))?.url;
@@ -281,9 +283,11 @@ export default function BuildYourBrand({ workspace, onWorkspaceUpdate, sources, 
           <button className="byb-outline" disabled={Boolean(busy)} onClick={() => void rewriteFromAnswers(index)}>Develop this idea <ArrowRight size={14} /></button>
         </article>)}</div>
       </details> : null}
-      {!guiding && showDraft && system?.openDecisions?.length && ["Studio", "Brand Bible", "Visual guidelines"].includes(currentView) ? <OpenDecisions decisions={system.openDecisions} busy={Boolean(busy)}
-        onAnswer={(id, answer) => command("decide", { id, answer })} /> : null}
-      {!guiding && showDraft && system && !system.openDecisions?.length && data.decisions?.some(({ at }) => at > (data.draft.builtAt || "")) && currentView !== "Semantic Cube" && currentView !== "Memory" ? <div className="byb-alert" role="status">
+      {!guiding && showDraft && openDecisions.length > 0 && (currentView === "Studio"
+        ? <OpenDecisions decisions={openDecisions} logos={publicationLogos(workspace.brand)} busy={Boolean(busy)} onAnswer={(id, answer) => command("decide", { id, answer })} />
+        : isPublication && <div className="byb-alert" role="status"><span>{openDecisions.length === 1 ? "One decision is" : `${openDecisions.length} decisions are`} waiting for you in the Studio.</span>
+          <button className="byb-outline" onClick={() => selectView("Studio")}>Open the Studio</button></div>)}
+      {!guiding && showDraft && system && !openDecisions.length && data.decisions?.some(({ at }) => at > (data.draft.builtAt || "")) && currentView !== "Semantic Cube" && currentView !== "Memory" ? <div className="byb-alert" role="status">
         <span>Your answers are saved. Rebuild the draft to apply them.</span>
         <button className="byb-primary" disabled={Boolean(busy)} onClick={() => void rewriteFromAnswers()}><Sparkles size={15} /> Rebuild draft with my answers</button></div> : null}
       {currentView === "Studio" && <>
@@ -418,17 +422,31 @@ function SectionEdit({ section, text, example, purpose, busy, onSave, onRevise }
 
 // Choices the writer could not settle from the sources. The owner answers in a sentence or sets the
 // question aside; answers are used by the next draft.
-function OpenDecisions({ decisions, busy, onAnswer }: { decisions: NonNullable<BrandSystem["openDecisions"]>; busy: boolean; onAnswer: (id: string, answer: string) => Promise<unknown> }) {
+function OpenDecisions({ decisions, logos, busy, onAnswer }: { decisions: NonNullable<BrandSystem["openDecisions"]>; logos: { id: string; name: string; url: string; usage: string }[]; busy: boolean; onAnswer: (id: string, answer: string) => Promise<unknown> }) {
   const [answers, setAnswers] = useState<Record<string, string>>({});
+  const colors = (text: string) => [...new Set(text.match(/#[\da-f]{6}\b/gi) || [])];
   return <section className="byb-decisions" aria-label="Open decisions">
     <h2>Decisions only you can make</h2>
-    <p>Your creative director left these open instead of guessing. Answer in a sentence, or set a question aside.</p>
-    {decisions.map(({ id, area, question, why }) => <form key={id} onSubmit={(event) => { event.preventDefault(); void onAnswer(id, answers[id] || ""); }}>
-      <label className="byb-field"><span><small>{area}</small> {question}</span>{why && <em>{why}</em>}
-        <input value={answers[id] || ""} maxLength={1200} placeholder="Your answer" onChange={(event) => setAnswers((current) => ({ ...current, [id]: event.target.value }))} /></label>
-      <div className="byb-actions"><button className="byb-primary" disabled={busy || !answers[id]?.trim()}>Save answer</button>
-        <button type="button" className="byb-textlink" disabled={busy} onClick={() => void onAnswer(id, "")}>Set aside</button></div>
-    </form>)}
+    <p>Your creative director left these open instead of guessing. Pick an option or answer in a sentence, or set a question aside.</p>
+    {decisions.map(({ id, area, question, why, options = [] }) => {
+      // What the question is about is shown beside it: colours as swatches, logos as pictures.
+      const swatches = colors(`${question} ${why} ${options.join(" ")}`);
+      const choices = options.length ? options : swatches;
+      return <form key={id} onSubmit={(event) => { event.preventDefault(); void onAnswer(id, answers[id] || ""); }}>
+        <strong><small>{area}</small> {question}</strong>
+        {why && <p><b>Why it matters</b> {why}</p>}
+        {swatches.length > 0 && <div className="byb-decision-refs">{swatches.map((value) => <figure key={value}><span style={{ background: value }} /><figcaption>{value.toUpperCase()}</figcaption></figure>)}
+          {swatches.length > 1 && <figure className="byb-decision-sample">{swatches.map((value) => <span key={value} style={{ color: value }}>Sample text Aa</span>)}<figcaption>As text</figcaption></figure>}</div>}
+        {/\blogo|wordmark\b/i.test(question) && logos.length > 0 && <div className="byb-decision-refs">{logos.map((logo) =>
+          <figure key={logo.id}><img className={logo.usage === "dark" ? "on-dark" : ""} src={logo.url} alt={logo.name} /><figcaption>{logo.name}</figcaption></figure>)}</div>}
+        {choices.length > 0 && <div className="byb-decision-options">{choices.map((option) => <button type="button" key={option} aria-pressed={answers[id] === option}
+          onClick={() => setAnswers((current) => ({ ...current, [id]: option }))}>{colors(option).map((value) => <i key={value} style={{ background: value }} />)}{option}</button>)}</div>}
+        <label className="byb-field"><span>Your answer</span>
+          <input value={answers[id] || ""} maxLength={1200} placeholder={choices.length ? "Pick an option above or write your own" : "Your answer"} onChange={(event) => setAnswers((current) => ({ ...current, [id]: event.target.value }))} /></label>
+        <div className="byb-actions"><button className="byb-primary" disabled={busy || !answers[id]?.trim()}>Save answer</button>
+          <button type="button" className="byb-textlink" disabled={busy} onClick={() => void onAnswer(id, "")}>Set aside</button></div>
+      </form>;
+    })}
   </section>;
 }
 

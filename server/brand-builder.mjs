@@ -66,7 +66,7 @@ const guidedDraftSchema = object({
   direction: object({ ...strings("title", "thesis", "payoff", "tradeoff", "proof"), focus: choice("first", "second", "both"), preview: previewSchema, theme: themeSchema }),
   vocabulary: object({ ownedTerm: text, audienceTerms: list(text), internalTerms: list(text) }),
 });
-const decisionsSchema = list(object(strings("question", "why")));
+const decisionsSchema = list(object({ ...strings("question", "why"), options: list(text) }));
 const bibleSchema = object({
   ...strings("name", "idea", "mission", "manifesto"),
   messaging: object({ ...strings("primary", "nameUse"), audiences: list(object({ ...strings("audience", "promise", "proof"), sourceIds: list(text) })) }),
