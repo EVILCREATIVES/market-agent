@@ -1,5 +1,5 @@
-import { Fragment, useEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from "react";
-import { ArrowDown, ArrowRight, ArrowUpRight, Check, CircleAlert, Compass, Download, Eye, LoaderCircle, Maximize2, Pencil, Plus, ScrollText, Sparkles, Trash2, X } from "lucide-react";
+import { Fragment, Suspense, lazy, useEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from "react";
+import { ArrowDown, ArrowRight, ArrowUpRight, Check, CircleAlert, Compass, Download, Eye, Presentation, LoaderCircle, Maximize2, Pencil, Plus, ScrollText, Sparkles, Trash2, X } from "lucide-react";
 import { apiFetch } from "../auth";
 import { readBrandDraft } from "./brand-draft-read";
 import BrandVisualGuide, { Lightbox, useSpecimenFonts } from "./BrandVisualGuide";
@@ -16,8 +16,7 @@ import { publicationLogos } from "./brand-publication-logo.mjs";
 import "./build-your-brand.css";
 
 const SOURCES = "Sources & assets";
-type PrintDocument = "bible" | "guidelines" | "book";
-const printTitles: Record<PrintDocument, string> = { bible: "Brand Bible", guidelines: "Visual Guidelines", book: "Brand Book" };
+const BrandDeck = lazy(() => import("./BrandDeck"));
 const views = ["Studio", "Brand Bible", "Visual guidelines", "Semantic Cube", SOURCES, "Memory"] as const;
 type View = typeof views[number];
 const viewSlug = (view: string) => view.toLowerCase().replace(/[^a-z]+/g, "-");
@@ -84,8 +83,7 @@ export default function BuildYourBrand({ workspace, onWorkspaceUpdate, sources, 
   const [chapter, setChapter] = useState<typeof chapters[number]>("Foundation");
   const [selectedDraft, setSelectedDraft] = useState<boolean>();
   const [approving, setApproving] = useState(false);
-  const [printing, setPrinting] = useState<PrintDocument>();
-  const printStage = useRef<HTMLDivElement>(null);
+  const [presenting, setPresenting] = useState(false);
 
   async function read(signal?: AbortSignal) {
     const url = `/api/brand-builder?projectId=${encodeURIComponent(workspace.id)}`;
@@ -240,32 +238,6 @@ export default function BuildYourBrand({ workspace, onWorkspaceUpdate, sources, 
     return result;
   };
 
-  // Saves a publication as a PDF that looks like the page: the document is laid out off screen in full
-  // (every Bible chapter, the whole guide), then handed to the browser's "Save as PDF".
-  async function exportPdf(document: PrintDocument, orientation: "portrait" | "landscape") {
-    if (!readingSystem || busy) return;
-    setBusy("Preparing PDF…");
-    setPrinting(document);
-    try {
-      await fillingArtwork.current;
-      await refreshArtwork(AbortSignal.timeout(6000)).catch(() => undefined);
-      const stage = await new Promise<HTMLElement | null>((resolve) => window.setTimeout(() => resolve(printStage.current), 150));
-      if (!stage) throw new Error("The PDF could not be prepared.");
-      // Pictures and Figma previews arrive after the page is laid out; give them a moment.
-      const waitUntil = Date.now() + 9000;
-      const pending = () => [...stage.querySelectorAll("img")].some((picture) => !picture.complete) || Boolean(stage.querySelector(".byb-reference-empty"));
-      while (pending() && Date.now() < waitUntil) await new Promise((resolve) => window.setTimeout(resolve, 300));
-      const { printPublication } = await import("./brand-print");
-      notify("In the print window, choose “Save as PDF” as the destination.");
-      await printPublication(stage, orientation, `${readingSystem.name} - ${printTitles[document]} - ${readingVersion ? `Version ${readingVersion}` : "Draft"}`);
-    } catch (error) {
-      notify(error instanceof Error ? error.message : "The PDF could not be prepared.");
-    } finally {
-      setPrinting(undefined);
-      setBusy("");
-    }
-  }
-
   async function createArtwork(index: number, format: ArtworkFormat) {
     if (!data || busy) return;
     setBusy(format === "svg" ? "Generating vector artwork…" : "Generating study artwork…");
@@ -377,21 +349,10 @@ export default function BuildYourBrand({ workspace, onWorkspaceUpdate, sources, 
         </div>}
         {readingSystem && readingAxis ? <>
           {currentView !== "Semantic Cube" && <div className="byb-export-row">
-            <details className="byb-export-menu">
-              <summary className="byb-outline"><Download size={15} /> Export PDF</summary>
-              <div onClick={(event) => (event.target as HTMLElement).closest("button") && event.currentTarget.closest("details")?.removeAttribute("open")}>
-                {(currentView === "Brand Bible" ? ["bible", "guidelines", "book"] as const : ["guidelines", "bible", "book"] as const)
-                  .flatMap((document) => [[document, printTitles[document]] as const]).flatMap(([document, label]) => (["portrait", "landscape"] as const).map((orientation) =>
-                    <button type="button" key={document + orientation} disabled={Boolean(busy)} onClick={() => void exportPdf(document, orientation)}>
-                      {label}{document === "book" ? " (Bible + guidelines)" : ""} · {orientation === "portrait" ? "vertical" : "horizontal"}</button>))}
-              </div>
-            </details>
+            <button type="button" className="byb-primary" disabled={Boolean(busy)} onClick={() => setPresenting(true)}><Presentation size={15} /> Open the brand deck</button>
           </div>}
-          {printing && <div className="byb-print-stage" ref={printStage} aria-hidden="true">
-            {printing !== "guidelines" && <BrandBible allChapters system={readingSystem} workspace={workspace} belief={readingFoundation?.belief} sources={readingSources || []} image={image} logo={logo} version={readingVersion} onGuidelines={() => undefined} />}
-            {printing !== "bible" && <BrandVisualGuide system={readingSystem} workspace={workspace} onBrand={() => undefined} artwork={artwork || undefined} urlFor={urlFor} generated={generated} generating
-              artworkStatus="" onGenerate={async () => undefined} onAdoptLogo={async () => undefined} hiddenReferences={data.hiddenReferences} answers={showDraft ? [] : approved?.checks} />}
-          </div>}
+          {presenting && <Suspense fallback={null}><BrandDeck system={readingSystem} workspace={workspace} belief={readingFoundation?.belief} version={readingVersion}
+            artwork={artwork || undefined} urlFor={urlFor} generated={generated} answers={showDraft ? [] : approved?.checks} onClose={() => setPresenting(false)} notify={notify} /></Suspense>}
           {approving && system && <ApprovalChecks questions={system.checks} busy={Boolean(busy)} onCancel={() => setApproving(false)} onApprove={(answers) => void approve(answers)} />}
           {currentView === "Brand Bible" && <BibleReader onEdit={canEdit ? editEntry : undefined} busy={Boolean(busy)} system={readingSystem} workspace={workspace} belief={readingFoundation?.belief} sources={readingSources || []} image={image} logo={logo} version={readingVersion} onGuidelines={() => selectView("Visual guidelines")} />}
           {currentView === "Visual guidelines" && <BrandVisualGuide system={readingSystem} workspace={workspace} onBrand={() => selectView(SOURCES)}

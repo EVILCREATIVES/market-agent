@@ -20,6 +20,15 @@ const logoUse = { primary: "Primary mark", email: "Email", light: "Light backgro
 const paletteStatus = { confirmed: "Confirmed", saved: "Source material", proposed: "Proposed" };
 const artworkExtensions: Record<string, string> = { "image/jpeg": "jpg", "image/webp": "webp", "image/png": "png", "image/svg+xml": "svg" };
 
+// The brand's colours as published: the system's palette, with colours saved in Brand taking priority.
+export function guidePalette(system: BrandSystem, brand: ProductWorkspace["brand"]) {
+  const saved = (Object.entries(paletteRoles) as [PaletteRole, typeof paletteRoles[PaletteRole]][]).flatMap(([role, { key }]) => {
+    const value = brand[key];
+    return typeof value === "string" && /^#[\da-f]{6}$/i.test(value) ? [{ role, value, origin: "saved" as const, use: "" }] : [];
+  });
+  return publicationPalette(system, saved);
+}
+
 export function useSpecimenFonts(system: BrandSystem, brand: ProductWorkspace["brand"]) {
   const [families, setFamilies] = useState<Record<string, string>>({});
   const typography = system.design?.typography;
@@ -109,7 +118,7 @@ function Slideshow({ label, children }: { label: string; children: ReactNode }) 
 
 // One application study, set on the brand's own grid with its real type, logo and image.
 // `grid` draws the columns over it; `playing` reveals its parts in order, as a motion example.
-function Study({ layout, dark, logo, name, headline, copy, image, alt, grid, playing }: {
+export function Study({ layout, dark, logo, name, headline, copy, image, alt, grid, playing }: {
   layout: string; dark: boolean; logo?: { url: string; name: string }; name: string; headline: string; copy: string;
   image?: string; alt?: string; grid?: number; playing?: boolean;
 }) {
@@ -215,12 +224,7 @@ export default function BrandVisualGuide({ system, workspace, onBrand, artwork, 
   const editing = { onEdit, busy: generating };
   const [showGrid, setShowGrid] = useState(true);
   const [plays, setPlays] = useState(0);
-  const savedPalette = (Object.entries(paletteRoles) as [PaletteRole, typeof paletteRoles[PaletteRole]][])
-    .flatMap(([role, { key }]) => {
-      const value = brand[key];
-      return typeof value === "string" && /^#[\da-f]{6}$/i.test(value) ? [{ role, value, origin: "saved" as const, use: "" }] : [];
-    });
-  const { palette, paper, ink, accent } = publicationPalette(system, savedPalette);
+  const { palette, paper, ink, accent } = guidePalette(system, brand);
   const colors = Object.fromEntries(palette.map(({ role, value }) => [role, value]));
   const display = design?.typography.find(({ role }) => role === "Display");
   const body = design?.typography.find(({ role }) => role === "Body");

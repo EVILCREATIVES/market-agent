@@ -1,12 +1,10 @@
-// Saves a publication as a PDF exactly as it is shown on screen, through the browser's own
-// "Save as PDF". A copy of the page is laid out on the chosen paper and everything else is hidden.
+// Saves part of the page as a PDF through the browser's own "Save as PDF". A copy of it is laid out
+// on the chosen paper and everything else is hidden. `size` is a CSS page size, e.g. "1280px 720px".
 
-const pageSize = { portrait: "A4 portrait", landscape: "A4 landscape" };
-
-export async function printPublication(source: HTMLElement, orientation: keyof typeof pageSize, title: string) {
+export async function printPublication(source: HTMLElement, size: string, title: string, rootClass = "") {
   const root = document.createElement("div");
   // The copy keeps the brand studio's own class so its colours and fonts still apply.
-  root.className = "byb byb-print-root";
+  root.className = `byb byb-print-root ${rootClass}`;
   const copy = source.cloneNode(true) as HTMLElement;
   root.append(copy);
   for (const details of copy.querySelectorAll("details")) details.open = true;
@@ -15,7 +13,7 @@ export async function printPublication(source: HTMLElement, orientation: keyof t
   const pictures = [...copy.querySelectorAll("img")];
   for (const picture of pictures) picture.loading = "eager";
   const page = document.createElement("style");
-  page.textContent = `@page { size: ${pageSize[orientation]}; margin: 11mm; }`;
+  page.textContent = `@page { size: ${size}; margin: 0; }`;
   document.head.append(page);
   document.body.append(root);
   document.body.classList.add("byb-printing");
