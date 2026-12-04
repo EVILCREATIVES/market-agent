@@ -10,7 +10,8 @@ import { libraryBrandLogo, publicationLogos } from "../src/operational/brand-pub
 import { readBrandBuilderSources, requestStructuredObject } from "./agent.mjs";
 import { listProjectAssets } from "./assets.mjs";
 import { brandContextKey, projectBrandProjection, relevantBrandLessons, repeatedBrandFeedback } from "./brand-canon.mjs";
-import { adoptGeneratedBrandLogo } from "./brand-logos.mjs";
+import { put } from "@vercel/blob";
+import { adoptGeneratedBrandLogo, createBrandLogoAccessUrl } from "./brand-logos.mjs";
 import { brandArtworkCandidates, brandDesignMaterials, normalizeVisualGuide, openDecisions, paletteUpdates, useSavedBrandColors, visualGuideIsComplete, visualGuideProblems } from "./brand-design.mjs";
 import { completeSemanticNetwork, nodeSemantics, normalizeSemanticDepth, semanticRelation, signForms, terms } from "./brand-semantics.mjs";
 import { consumeAiUsage } from "./billing.mjs";
@@ -1064,6 +1065,22 @@ export async function brandBuilderRequest(account, projectId, body = {}, env = p
       ].slice(0, 150);
       if (data.approved) projectUpdate = {};
     }
+  } else if (action === "add-logo-variant") {
+    // A logo version the creative director proposed, drawn from the existing logo in the browser.
+    const match = /^data:image\/png;base64,([A-Za-z0-9+/=]+)$/.exec(String(body.dataUrl || ""));
+    const bytes = match && Buffer.from(match[1], "base64");
+    const name = clean(body.name, 120);
+    const existing = array(workspace.brand?.logoVariants);
+    if (!bytes || bytes.length > 1024 * 1024 || !name || !["dark", "light", "email", "icon", "other"].includes(body.usage)) throw fail("This logo version could not be added.");
+    if (existing.length >= 10) throw fail("This brand already has ten logo versions. Remove one in Sources & assets first.");
+    const origin = existing.map(({ url }) => { try { return new URL(url).origin; } catch { return ""; } }).find((value) => /^https?:/.test(value));
+    const pathname = `market-agent-assets/${encodeURIComponent(account.userId)}/${encodeURIComponent(projectId)}/brand-logos/${randomUUID()}.png`;
+    const url = createBrandLogoAccessUrl({ userId: account.userId, projectId, pathname, origin }, env);
+    await put(pathname, bytes, { access: "private", addRandomSuffix: false, contentType: "image/png" });
+    projectUpdate = {
+      brand: { logoVariants: [...existing, { id: randomUUID(), name, usage: body.usage, url, createdAt: at }] },
+      protectedFields: [...new Set([...(workspace.protectedFields || []), "brand.logoVariants"])],
+    };
   } else if (action === "choose-artwork") {
     // The owner picks the realistic or the illustrated version of one picture.
     const index = Number(body.index);

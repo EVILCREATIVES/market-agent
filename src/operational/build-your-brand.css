@@ -473,3 +473,32 @@
 .byb-versions figcaption { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 8px 10px; font-size: 12.5px; }
 .byb-versions figcaption small { color: var(--byb-accent-ui); font-weight: 700; }
 .byb-versions figcaption .byb-outline { padding: 4px 9px; font-size: 12px; min-height: 0; }
+
+/* What it is / why it matters / how to use it, at the top of each guideline section. */
+.byb-about { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: 10px 22px; margin: 0 0 16px; padding: 12px 14px; border-radius: 8px; background: color-mix(in srgb, var(--byb-accent-ui), transparent 93%); }
+.byb-about dt { font-size: 11px; font-weight: 750; letter-spacing: .07em; text-transform: uppercase; color: var(--byb-accent-ui); }
+.byb-about dd { margin: 3px 0 0; font-size: 13.5px; line-height: 1.45; }
+/* Logos share one box, so versions of the same mark show at the same size. */
+.byb-logo-grid figure > div { height: 124px; }
+.byb-logo-grid img { width: auto; max-width: 78%; height: auto; max-height: 56px; object-fit: contain; }
+.byb-logo-suggestions .byb-logo-grid img { max-height: 84px; }
+.byb-logo-suggestions { margin: 16px 0; padding-top: 14px; border-top: 1px solid var(--byb-line); }
+.byb-logo-suggestions h4 { margin: 0; } .byb-logo-suggestions > p { margin: 4px 0 12px; color: var(--byb-muted); }
+.byb-logo-suggestions figcaption p { margin: 0; color: var(--byb-muted); font-size: 12.5px; }
+.byb-logo-suggestions small { display: block; margin-top: 10px; color: var(--byb-muted); }
+/* The same content on five formats. */
+.byb-format-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+.byb-format-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 16px; align-items: end; margin-bottom: 12px; }
+.byb-format { margin: 0; min-width: 0; grid-column: span 3; }
+.byb-format--post, .byb-format--print { grid-column: span 2; } .byb-format--ad { grid-column: span 4; }
+.byb-format figcaption { display: flex; gap: 8px; align-items: baseline; margin-top: 6px; font-size: 12.5px; }
+.byb-format figcaption span { color: var(--byb-muted); }
+.byb-format .mock, .byb-application-list .mock { cursor: zoom-in; }
+@media (max-width: 760px) { .byb-format, .byb-format--post, .byb-format--print, .byb-format--ad { grid-column: 1 / -1; } }
+.byb-motion-example .mock { border: 0; }
+/* Finished examples: the mock-up large on the left, what it is for on the right. */
+.byb-application-list { display: grid; gap: 22px; }
+.byb-application-list > figure { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, .85fr); gap: 22px; align-items: start; margin: 0; padding-top: 20px; border-top: 1px solid var(--byb-line); }
+.byb-application-list > figure > figcaption { display: grid; gap: 8px; min-width: 0; }
+.byb-application-list > figure > figcaption > strong { font-size: 17px; }
+@media (max-width: 760px) { .byb-application-list > figure { grid-template-columns: minmax(0, 1fr); } }

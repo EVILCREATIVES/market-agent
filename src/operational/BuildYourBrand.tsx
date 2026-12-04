@@ -371,6 +371,11 @@ export default function BuildYourBrand({ workspace, onWorkspaceUpdate, sources, 
           {currentView === "Brand Bible" && <BibleReader onEdit={canEdit ? editEntry : undefined} busy={Boolean(busy)} system={readingSystem} workspace={workspace} belief={readingFoundation?.belief} sources={readingSources || []} image={image} logo={logo} version={readingVersion} onGuidelines={() => selectView("Visual guidelines")} />}
           {currentView === "Visual guidelines" && <BrandVisualGuide system={readingSystem} workspace={workspace} onBrand={() => selectView(SOURCES)}
             artwork={artwork || undefined} urlFor={urlFor} generated={generated} generating={Boolean(busy)} artworkStatus={artworkStatus} onGenerate={createArtwork}
+            notify={notify} onAddLogo={async (suggestion) => {
+              const result = await command("add-logo-variant", { name: suggestion.name, usage: suggestion.usage, dataUrl: suggestion.dataUrl }, data.revision, "Adding the logo…");
+              if (result) notify(`${suggestion.name} added to the brand.`);
+              return result;
+            }}
             choices={data.artChoices} onChoose={(index, style) => command("choose-artwork", { index, style })}
             onEdit={canEdit ? editEntry : undefined} hiddenReferences={data.hiddenReferences} answers={showDraft ? [] : approved?.checks}
             onAddReference={(url, label) => command("add-reference", { url, label })} onRemoveReference={(url) => command("remove-reference", { url })}

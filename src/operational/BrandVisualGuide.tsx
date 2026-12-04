@@ -1,6 +1,8 @@
 import { Children, useEffect, useRef, useState, type FormEvent, type CSSProperties, type ReactNode } from "react";
 import { ArrowUpRight, ChevronLeft, ChevronRight, Download, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { Editable, type SaveEntry } from "./BrandEditable";
+import { DownloadableMockup, Mockup, mockupFrameFor, mockupFrames, type MockupFrame } from "./BrandMockup";
+import { suggestLogoVariants, useTrimmedLogos, type LogoSuggestion } from "./brand-logo-tools";
 import { apiFetch } from "../auth";
 import type { BrandReference, BrandSystem, PaletteRole } from "./brand-builder-types";
 import type { ProductWorkspace } from "./types";
@@ -75,6 +77,11 @@ export function useSpecimenFonts(system: BrandSystem, brand: ProductWorkspace["b
     };
   }, [typography, brand.fontSources]);
   return families;
+}
+
+// Opens every section: what it is, why it exists, and how to use it.
+function About({ what, why, how }: { what: string; why: string; how: string }) {
+  return <dl className="byb-about"><div><dt>What it is</dt><dd>{what}</dd></div><div><dt>Why it matters</dt><dd>{why}</dd></div><div><dt>How to use it</dt><dd>{how}</dd></div></dl>;
 }
 
 type Editing = { onEdit?: SaveEntry; busy?: boolean };
@@ -180,6 +187,8 @@ function FigmaReferences({ projectId, sources, hidden, busy, onAdd, onRemove }: 
   };
   if (!shown.length && !onAdd) return null;
   return <section className="byb-guide-card" id="byb-guide-figma"><h3>Figma references</h3>
+    <About what="Design files the brand's look was taken from, or should follow." why="They are the source of truth a designer can open, measure and copy from."
+      how="Open a file from its link before starting new work. Add files that set the standard; remove ones that are out of date." />
     {shown.length ? <div className="byb-reference-grid">
       {shown.map(({ label, url }) => <figure key={url}>
         {previews[url] ? <img src={previews[url]} alt={label} loading="lazy" /> : <div className="byb-reference-empty">Preview unavailable</div>}
@@ -194,11 +203,13 @@ function FigmaReferences({ projectId, sources, hidden, busy, onAdd, onRemove }: 
   </section>;
 }
 
-export default function BrandVisualGuide({ system, workspace, onBrand, artwork, urlFor, generated, generating, artworkStatus, onGenerate, onAdoptLogo, onEdit, hiddenReferences = [], onAddReference, onRemoveReference, answers = [], choices = {}, onChoose }: {
+export default function BrandVisualGuide({ system, workspace, onBrand, artwork, urlFor, generated, generating, artworkStatus, onGenerate, onAdoptLogo, onEdit, hiddenReferences = [], onAddReference, onRemoveReference, answers = [], choices = {}, onChoose, onAddLogo, notify }: {
   /** Saves a corrected entry. Left out, the guide is read-only. */
   onEdit?: SaveEntry; hiddenReferences?: string[];
   onAddReference?: (url: string, label: string) => Promise<unknown>; onRemoveReference?: (url: string) => Promise<unknown>;
   /** Which version of each picture the owner chose, and the action that saves a choice. */
+  /** Adds a logo version the creative director proposed. */
+  onAddLogo?: (suggestion: LogoSuggestion) => Promise<unknown>; notify?: (text: string) => void;
   choices?: ArtworkChoices; onChoose?: (index: number, style: ArtworkStyle) => Promise<unknown>;
   /** Answers given to the "Before it goes out" questions when this version was approved. */
   answers?: { question: string; answer: string }[];
@@ -224,9 +235,19 @@ export default function BrandVisualGuide({ system, workspace, onBrand, artwork, 
   const storyboardJob = generated.filter(({ index }) => index === STORYBOARD_INDEX).sort((a, b) => b.job.updatedAt.localeCompare(a.job.updatedAt))[0]?.job;
   const storyboardImage = storyboardJob?.status === "complete" && storyboardJob.assetUrl.startsWith("/api/media-asset?") ? storyboardJob.assetUrl : "";
   const editing = { onEdit, busy: generating };
+  const { palette, paper, ink, accent } = guidePalette(system, brand);
+  // Logos are shown with their empty margins cut off, so colour versions of one mark appear the same size.
+  const trimmed = useTrimmedLogos(logos.map(({ url }) => url));
+  const [suggestions, setSuggestions] = useState<LogoSuggestion[]>([]);
+  const logoKey = logos.map(({ id, usage }) => id + usage).join("|");
+  useEffect(() => {
+    let active = true;
+    setSuggestions([]);
+    if (savedLogos.length) void suggestLogoVariants(savedLogos, ink, paper).then((found) => { if (active) setSuggestions(found); }).catch(() => undefined);
+    return () => { active = false; };
+  }, [logoKey, ink, paper]);
   const [showGrid, setShowGrid] = useState(true);
   const [plays, setPlays] = useState(0);
-  const { palette, paper, ink, accent } = guidePalette(system, brand);
   const colors = Object.fromEntries(palette.map(({ role, value }) => [role, value]));
   const display = design?.typography.find(({ role }) => role === "Display");
   const body = design?.typography.find(({ role }) => role === "Body");
@@ -279,12 +300,15 @@ export default function BrandVisualGuide({ system, workspace, onBrand, artwork, 
     {artworkStatus && <p className="byb-alert" role="status">{artworkStatus}</p>}
     {design && <nav className="byb-guide-index" aria-label="Visual guideline sections">
       <a href="#byb-guide-logo">Logo</a><a href="#byb-guide-palette">Color</a><a href="#byb-guide-type">Type</a>
-      <a href="#byb-guide-photo">Photography</a><a href="#byb-guide-layout">Layout</a><a href="#byb-guide-motion">Motion</a><a href="#byb-guide-applications">Applications</a>
+      <a href="#byb-guide-photo">Photography</a><a href="#byb-guide-layout">Layout</a><a href="#byb-guide-motion">Motion</a><a href="#byb-guide-applications">In use</a>
     </nav>}
     <section className="byb-guide-card" id="byb-guide-logo"><h3>Logo and variants</h3>
+      <About what="The brand's mark and the versions of it made for different backgrounds and sizes."
+        why="One mark that always looks the same is how people recognise the brand before they read a word."
+        how="Pick the version named for your background or size. Keep the dotted clear space empty, and never recolour, stretch or redraw it." />
       {logos.length ? <div className="byb-logo-grid">{logos.map((logo) => <figure key={logo.id}>
-        <div className={logo.usage === "dark" ? "on-dark" : ""}><img className={logo.usage === "primary" ? "byb-clear-space" : undefined} src={logo.url} alt={logoUse[logo.usage]} /></div>
-        <figcaption><strong>{logoUse[logo.usage]}</strong>{logo.usage === "primary" && <span>Clear space illustration</span>}</figcaption>
+        <div className={logo.usage === "dark" ? "on-dark" : ""}><img className={logo.usage === "primary" ? "byb-clear-space" : undefined} src={trimmed(logo.url)} alt={logoUse[logo.usage]} /></div>
+        <figcaption><strong>{logo.usage === "other" ? logo.name : logoUse[logo.usage]}</strong>{logo.usage === "primary" && <span>The dotted line shows the clear space to keep empty</span>}</figcaption>
       </figure>)}</div> : artwork?.logo ? <p>{artwork.logo.name} · Preview unavailable</p> : <>
         <h4>Logo concepts</h4>
         <p>Choose a primary logo or download a concept to refine as an SVG.</p>
@@ -308,10 +332,22 @@ export default function BrandVisualGuide({ system, workspace, onBrand, artwork, 
           </figure>;
         })}</div>
       </>}
+      {suggestions.length > 0 && <div className="byb-logo-suggestions">
+        <h4>Versions this brand still needs</h4>
+        <p>Your creative director drew these from the existing logo. Add the ones you want; each is saved with the brand's other logos.</p>
+        <div className="byb-logo-grid">{suggestions.map((suggestion) => <figure key={suggestion.id}>
+          <div className={suggestion.dark ? "on-dark" : ""}><img src={suggestion.dataUrl} alt={suggestion.name} /></div>
+          <figcaption><strong>{suggestion.name}</strong><p>{suggestion.why}</p>
+            {onAddLogo && <button type="button" className="byb-outline" disabled={generating} onClick={() => void onAddLogo(suggestion)}><Plus size={13} /> Add to the brand</button>}</figcaption>
+        </figure>)}</div>
+        {!savedLogos.some(({ usage }) => usage === "icon") && <small>An icon for small spaces has to be designed, not derived. Upload one in Sources &amp; assets.</small>}
+      </div>}
       {design ? <Rules {...editing} entries={[["Clear space", design.logo.clearSpace, "design.logo.clearSpace"], [proposedSpec.test(design.logo.minimumSize) ? "Minimum size to test" : "Minimum size", design.logo.minimumSize, "design.logo.minimumSize"], ["Placement", design.logo.placement, "design.logo.placement"], ["Backgrounds", design.logo.background, "design.logo.background"], ["Misuse", design.logo.misuse, "design.logo.misuse"]]} /> : <p>{system.guidelines.logo}</p>}
       <button className="byb-textlink" onClick={onBrand}>Open project Brand <ArrowUpRight size={14} /></button>
     </section>
     <section className="byb-guide-card" id="byb-guide-palette"><h3>Color</h3>
+      <About what="The brand's colours, each with one job." why="Using a colour for the same job every time makes pieces recognisable and keeps text readable."
+        how="Take the hex value from the swatch and use the colour only for the job written under it. Check the contrast table before setting text in a colour." />
       <div className="byb-palette">{palette.map((entry) => <figure key={entry.role}>
         <div style={{ backgroundColor: entry.value }} /><figcaption><strong>{paletteLabels[entry.role]}</strong><code>{entry.value.toUpperCase()}</code><small>{paletteStatus[entry.origin]}</small>{entry.use && (() => {
           const index = design?.palette.findIndex(({ role, use }) => role === entry.role && use === entry.use) ?? -1;
@@ -330,12 +366,16 @@ export default function BrandVisualGuide({ system, workspace, onBrand, artwork, 
       {colors.ink !== ink && <p>Specimen text uses {ink.toUpperCase()} for readability on {paper.toUpperCase()}.</p>}
     </section>
     <section className="byb-guide-card" id="byb-guide-type"><h3>Typography</h3>
+      <About what="The typefaces and the size, weight and line spacing for each kind of text." why="Consistent type is the brand's voice on the page: it tells readers what to read first."
+        how="Use Display for headlines, Body for running text and Caption for small labels, at the settings shown in each sample." />
       {design ? <div className="byb-type-scale">{design.typography.map(({ role, family, origin, size, weight, lineHeight, use }, typeIndex) =>
         <figure key={role}><figcaption><strong>{role} · {family}</strong><span>{origin === "proposed" ? "Proposed typeface" : "Source typeface"}{size && weight && lineHeight ? ` · Sample settings ${size} px / ${weight} / ${lineHeight}` : ""}</span><Editable path={`design.typography.${typeIndex}.use`} value={use} label={`${role} use`} onSave={onEdit} busy={generating} /></figcaption>
           {fontFamilies[role] ? <p className="byb-type-sample" style={{ fontFamily: fontFamilies[role], fontSize: size, fontWeight: weight, lineHeight }}>{typeSpecimen(role, system)}</p>
             : <small>Exact font preview unavailable</small>}</figure>)}</div> : <p>{system.guidelines.type}</p>}
     </section>
     <section className="byb-guide-card" id="byb-guide-photo"><h3>Photography and imagery</h3>
+      <About what="What the brand's pictures show and how they are lit, framed and treated." why="Pictures are noticed before words, so a wrong picture misstates the brand faster than any headline."
+        how="Brief a photographer, an illustrator or an image model with the five rules below, and compare the result with the examples before using it." />
       {design ? <>
         <Rules {...editing} entries={[["Subject", design.photography.subject, "design.photography.subject"], ["Lighting", design.photography.lighting, "design.photography.lighting"], ["Framing", design.photography.framing, "design.photography.framing"], ["Treatment", design.photography.treatment, "design.photography.treatment"], ["Avoid", design.photography.avoid, "design.photography.avoid"]]} />
       </> : <p>{system.guidelines.imagery}</p>}
@@ -362,13 +402,19 @@ export default function BrandVisualGuide({ system, workspace, onBrand, artwork, 
     <FigmaReferences projectId={workspace.id} sources={workspace.sources} hidden={hiddenReferences} busy={generating} onAdd={onAddReference} onRemove={onRemoveReference} />
     {design && <>
       <section className="byb-guide-card" id="byb-guide-layout"><h3>Layout</h3>
-        <p className="byb-guide-lead">Applies to anything laid out with the brand: posts, ads, web pages, slides, print. Every piece sits on the same {columns} columns, so headlines and images line up from one piece to the next.</p>
-        {example && <figure className="byb-layout-example">
-          <Study layout={example.application.layout} dark={example.dark} logo={example.logo} name={system.name} headline={example.application.headline} copy={example.application.copy}
-            image={example.url} alt={example.reference?.name} grid={showGrid ? columns : 0} />
-          <figcaption><span><b>Example</b> {example.application.format}{showGrid ? ` · the tinted bands are the ${columns} columns` : ""}</span>
-            <button type="button" className="byb-outline" aria-pressed={showGrid} onClick={() => setShowGrid(!showGrid)}>{showGrid ? "Hide the grid" : "Show the grid"}</button></figcaption>
-        </figure>}
+        <About what={`The shared grid of ${columns} columns that every piece is built on, with fixed margins and gaps.`}
+          why="When the logo, headline and picture always sit on the same columns, a post, a slide and a poster look like they come from one brand."
+          how="Set up the columns first, then place the logo, the headline and the picture so their edges land on column edges. The examples below show the same content on five formats." />
+        {example && <>
+          <div className="byb-format-head"><strong>The same content on each format</strong>
+            <button type="button" className="byb-outline" aria-pressed={showGrid} onClick={() => setShowGrid(!showGrid)}>{showGrid ? "Hide the grid" : "Show the grid"}</button></div>
+          <div className="byb-format-grid">{(["post", "ad", "web", "slide", "print"] as MockupFrame[]).map((frame) => <figure key={frame} className={`byb-format byb-format--${frame}`}>
+            <Mockup frame={frame} headline={example.application.headline} copy={example.application.copy} image={example.url} alt={example.reference?.name}
+              logo={example.logo && trimmed(example.logo.url)} name={system.name} dark={example.dark} grid={showGrid ? columns : 0} />
+            <figcaption><strong>{mockupFrames[frame].label}</strong><span>{mockupFrames[frame].size}</span></figcaption>
+          </figure>)}</div>
+          {showGrid && <p className="byb-guide-lead">The tinted bands are the {columns} columns. Click any example to see it large.</p>}
+        </>}
         <figure className="byb-layout-figure">
           <div className="byb-layout-page" aria-hidden="true">
             <div className="byb-layout-columns">{Array.from({ length: columns }, (_, i) => <span key={i}>{columns <= 12 ? i + 1 : ""}</span>)}</div>
@@ -382,11 +428,12 @@ export default function BrandVisualGuide({ system, workspace, onBrand, artwork, 
         <Rules {...editing} entries={[[proposedSpec.test(design.composition.grid) ? "Layout settings to test" : "Grid", design.composition.grid, "design.composition.grid"], ["Spacing", design.composition.spacing, "design.composition.spacing"], ["Hierarchy", design.composition.hierarchy, "design.composition.hierarchy"], ["Graphic elements", design.composition.graphics, "design.composition.graphics"]]} />
       </section>
       <section className="byb-guide-card" id="byb-guide-motion"><h3>Motion</h3>
-        <p className="byb-guide-lead">Applies to anything that moves: video, reels, animated ads, page transitions. A storyboard is a comic strip of one movement: each numbered frame is the same screen a moment later, so reading 1 to 4 shows how a piece should appear.</p>
-        {example && <figure className="byb-layout-example">
-          <Study key={plays} playing layout={example.application.layout} dark={example.dark} logo={example.logo} name={system.name} headline={example.application.headline} copy={example.application.copy}
-            image={example.url} alt={example.reference?.name} />
-          <figcaption><span><b>Example</b> {example.application.format} · illustrative animation</span>
+        <About what="How things appear, change and leave the screen in video, animated ads and on the web." why="The order and speed of movement tell viewers what matters, and careless effects make a brand look cheap."
+          how="Follow the storyboard: each numbered frame is the same screen a moment later. Give it, with the timing and the list of effects to avoid, to whoever edits the video or builds the page." />
+        {example && <figure className="byb-layout-example byb-motion-example">
+          <Mockup key={plays} playing frame="slide" headline={example.application.headline} copy={example.application.copy} image={example.url} alt={example.reference?.name}
+            logo={example.logo && trimmed(example.logo.url)} name={system.name} dark={example.dark} />
+          <figcaption><span><b>Example</b> A slide coming in: picture first, then the words, then the logo · illustrative animation</span>
             <button type="button" className="byb-outline" onClick={() => setPlays(plays + 1)}><RotateCcw size={13} /> Play again</button></figcaption>
         </figure>}
         {storyboardImage && <figure className="byb-storyboard-image"><img src={storyboardImage} alt="Generated storyboard of the brand transition" loading="lazy" /><figcaption>Storyboard of the brand transition · read the frames in number order · illustrative {regenerate(STORYBOARD_INDEX, "storyboard")}</figcaption></figure>}
@@ -397,11 +444,15 @@ export default function BrandVisualGuide({ system, workspace, onBrand, artwork, 
           <ol>{storyboardFrames(design.motion.transition).map((step, index) => <li key={index}>{step}</li>)}</ol></div>
         <Rules {...editing} entries={[[proposedSpec.test(design.motion.timing) ? "Timing to test" : "Timing", design.motion.timing, "design.motion.timing"], ["Transition", design.motion.transition, "design.motion.transition"], ["Avoid", design.motion.avoid, "design.motion.avoid"]]} />
       </section>
-      <section className="byb-guide-card" id="byb-guide-applications"><h3>Application studies</h3>
-        <div className="byb-application-grid">{design.applications.map((application, index) => {
+      <section className="byb-guide-card" id="byb-guide-applications"><h3>The brand in use</h3>
+        <About what="Finished example pieces made with the rules above, each for one audience in one real situation."
+          why="Rules are easier to follow when you can see them applied. These show what a correct piece looks like."
+          how="Use an example as the starting point for a similar piece: keep the arrangement, change the words and the picture. Download the mock-up to share it or brief a designer." />
+        <div className="byb-application-list">{design.applications.map((application, index) => {
           const { reference, url, dark, logo } = studies[index];
           return <figure key={application.format}>
-            <Study layout={application.layout} dark={dark} logo={logo} name={system.name} headline={application.headline} copy={application.copy} image={url} alt={reference?.name} />
+            <DownloadableMockup fileName={`${system.name} - ${application.format}`} notify={notify} frame={mockupFrameFor(application.format)} headline={application.headline} copy={application.copy}
+              image={url} alt={reference?.name} logo={logo && trimmed(logo.url)} name={system.name} dark={dark} />
             <figcaption><strong>{application.format}</strong>{application.audience && <small>For {application.audience}{application.context ? ` · ${application.context}` : ""}</small>}{!url && !reference && <small>Placeholder artwork</small>}
               <Editable path={`design.applications.${index}.rule`} value={application.rule} label="Rule" onSave={onEdit} busy={generating} />
               <Editable hideValue path={`design.applications.${index}.headline`} value={application.headline} label="Headline" onSave={onEdit} busy={generating} />
@@ -410,7 +461,7 @@ export default function BrandVisualGuide({ system, workspace, onBrand, artwork, 
               {reference && <a href={`#byb-reference-${reference.id}`}>{reference.source === "generated" ? "Generated artwork" : "View the image reference"}</a>}
               {generated.some((item) => item.index === index) && <div className="byb-study-tools">{generated.filter((item) => item.index === index).map(({ format, job }) => {
                 const label = format === "svg" ? "SVG" : "image";
-                if (job.status === "complete" && job.assetUrl) return <a key={format} className="byb-outline" href={job.assetUrl} download={`${application.format}.${artworkExtensions[job.mimeType] || format}`}><Download size={13} /> Download {label}</a>;
+                if (job.status === "complete" && job.assetUrl) return <a key={format} className="byb-outline" href={job.assetUrl} download={`${application.format}.${artworkExtensions[job.mimeType] || format}`}><Download size={13} /> Download the {label === "image" ? "picture only" : label}</a>;
                 if (["approved", "running"].includes(job.status)) return <small key={format} role="status">Generating {label}…</small>;
                 return job.status === "failed" && !reference ? <button type="button" key={format} className="byb-outline" disabled={generating} onClick={() => void onGenerate(index, format)}>
                   <RotateCcw size={13} /> Retry {label}
@@ -423,6 +474,8 @@ export default function BrandVisualGuide({ system, workspace, onBrand, artwork, 
       </section>
     </>}
     <section className="byb-guide-card" id="byb-guide-checks"><h3>Before it goes out</h3>
+      <About what="A short list of questions to ask of any finished piece." why="They catch the mistakes that most often make a piece off-brand, before anyone outside sees it."
+        how="Read the piece, then answer each question honestly. If any answer is no, fix the piece before it is published." />
       <ul className="byb-checks">{system.checks.map((check) => {
         const answer = answers.find(({ question }) => question === check)?.answer;
         return <li key={check}><span>{check}</span>
