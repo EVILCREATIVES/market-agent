@@ -97,7 +97,10 @@ export function useBrandArtwork(system: BrandSystem | null | undefined, workspac
     return () => { controller.abort(); window.clearInterval(interval); };
   }, [waiting, refreshArtwork]);
   const artwork = useMemo(() => system && selectBrandArtwork(system, catalog, choices), [system, catalog, choices]);
-  const libraryIds = JSON.stringify([...new Set([...(artwork?.references || []), artwork?.logo]
+  // Library pictures the owner can put into a mock-up; their previews are loaded with the ones in use.
+  const library = useMemo<BrandReference[]>(() => (catalog?.candidates || []).filter(({ mimeType }) => !String(mimeType || "").startsWith("image/svg"))
+    .slice(0, 12).map(({ id, name, source, role }) => ({ id, name, source, observation: role || "" })), [catalog]);
+  const libraryIds = JSON.stringify([...new Set([...(artwork?.references || []), artwork?.logo, ...library]
     .flatMap((item) => item?.source === "library" ? [item.id] : []))].sort());
   useEffect(() => {
     const ids = JSON.parse(libraryIds) as string[];
@@ -122,5 +125,5 @@ export function useBrandArtwork(system: BrandSystem | null | undefined, workspac
   const urlFor = (reference: BrandReference) => reference.source === "library"
     ? previews?.projectId === workspace.id ? previews.urls[reference.id] : undefined
     : reference.source === "generated" ? reference.url : workspace.sourceMedia.find(({ id, url }) => id === reference.id && /^https:\/\//i.test(url))?.url;
-  return { artwork, urlFor, generated: catalog?.generated || [], refreshArtwork };
+  return { artwork, urlFor, generated: catalog?.generated || [], library, refreshArtwork };
 }

@@ -41,6 +41,8 @@ export function selectStudyReferences(system, candidates) {
   const known = new Map(saved.filter(({ id }) => !catalog || catalog.has(id)).map((entry) => [entry.id, entry]));
   const used = new Set();
   return (system.design?.applications || []).map((study) => {
+    // "none": the owner chose the generated picture over any library image for this piece.
+    if (study.referenceId === "none") return undefined;
     const vector = brandStudyFormat(study) === "svg";
     const eligible = (entry) => vector ? isVector(entry) : study.artworkKind !== "photo" || !isVector(entry);
     const explicit = known.get(study.referenceId);

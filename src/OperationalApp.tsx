@@ -40,6 +40,7 @@ import {
   ShieldCheck,
   Sparkles,
   Trash2,
+  Wallet,
   Upload,
   UploadCloud,
   UserPlus,
@@ -75,7 +76,7 @@ import BuildYourBrand from "./operational/BuildYourBrand";
 import SectorExpertiseWorkspace from "./operational/SectorExpertiseWorkspace";
 import type { AgentAction, AgentRun, AgentSchedule, AnalyticsReport, ApiCredentialStatus, ApiProvider, AppState, AssetProposal, BillingStatus, BrandLogoVariant, ConnectionStatus, ContactImport, DeliveryJob, GeographyReport, GrowthObjective, GrowthReport, HealthState, MediaBudgetSummary, MediaJob, NewsletterDashboard, NewsletterDraft, NewsletterSubscriber, PrimaryConversion, ProductSource, ProductWorkspace, ProjectAsset, ProjectChatMessage, ProspectConversionCampaign, RunAssetReference, RunStatus, SectorPosition, SocialAnalyticsReport, SourceMediaAsset, TikTokPublishingOptions, YouTubePublishingOptions } from "./operational/types";
 
-type Page = "agent" | "brain" | "sector" | "issues" | "research" | "campaigns" | "calendar" | "content" | "analytics" | "integrations";
+type Page = "agent" | "brain" | "sector" | "issues" | "research" | "campaigns" | "calendar" | "content" | "costs" | "analytics" | "integrations";
 type CampaignIntensity = "careful" | "assertive" | "aggressive";
 type ConnectionProvider = "google-analytics" | "google-gmail" | "mailchimp" | "shopify" | "linkedin" | "instagram" | "tiktok" | "youtube" | "x" | "discord" | "reddit";
 type ServiceLogoProvider = ConnectionProvider | "neon" | "google" | "anthropic";
@@ -143,6 +144,7 @@ const nav = [
   { id: "campaigns" as const, label: "Campaigns", icon: Rocket },
   { id: "calendar" as const, label: "Calendar", icon: CalendarDays },
   { id: "content" as const, label: "Content library", icon: Library },
+  { id: "costs" as const, label: "Costs", icon: Wallet },
   { id: "analytics" as const, label: "Results", icon: ChartColumn },
   { id: "integrations" as const, label: "Integrations", icon: Settings2 },
   { id: "issues" as const, label: "Issues", icon: CircleAlert },
@@ -626,6 +628,7 @@ export default function OperationalApp({ userId, userEmail, onSignOut }: { userI
             {page === "campaigns" && <CampaignWorkspace workspace={activeProject} runs={campaignRuns} connections={connections} onSaveWorkspace={updateWorkspace} onOpen={setSelectedRunId} onStart={() => navigate("research")} onConnect={() => navigate("integrations")} onGrowth={() => navigate("analytics")} notify={notify} />}
             {page === "calendar" && <CalendarWorkspace workspace={activeProject} runs={campaignRuns} onOpen={setSelectedRunId} onOpenNewsletter={() => { window.sessionStorage.setItem(`market-agent:campaign-section:${activeProject.id}`, "newsletter"); navigate("campaigns"); }} />}
             {page === "content" && <ContentLibrary userId={userId} workspace={activeProject} runs={projectRuns.filter((run) => run.action === "social")} mediaConfigured={apiCredentials.mediaReady} videoConfigured={apiCredentials.videoReady} onSave={updateWorkspace} onIssuesFound={addProactiveIssues} onOpen={setSelectedRunId} onStart={() => navigate("research")} notify={notify} />}
+            {page === "costs" && <CostsPage key={activeProject.id} workspace={activeProject} notify={notify} />}
             {page === "analytics" && <AnalyticsDashboard workspace={activeProject} runs={projectRuns} connections={connections} onSave={updateWorkspace} onConnect={() => navigate("integrations")} />}
             {page === "integrations" && <OperationalIntegrations workspace={activeProject} projectId={activeProject.id} userEmail={userEmail} health={{ ...health, agentConfigured: runtimeReady, mediaConfigured: apiCredentials.mediaReady }} apiCredentials={apiCredentials} onApiCredentials={setApiCredentials} billing={billing} accessMode={accessMode} billingBusy={billingBusy} onSubscribe={() => void startManagedSubscription()} onCancelPlan={() => void cancelManagedPlan()} connections={connections} onConnections={setConnections} guideTarget={connectionGuideTarget} notify={notify} />}
           </>}
@@ -2618,7 +2621,6 @@ function ContentLibrary({ userId, workspace, runs, mediaConfigured, videoConfigu
   const uploadAssets = async (files: FileList | null) => {
     const selected = Array.from(files || []);
     if (!selected.length) return;
-    if (!mediaConfigured) { notify("Connect OpenAI or Gemini before adding assets for analysis."); return; }
     setAssetWorking(`Reading 1 of ${selected.length}`);
     try {
       for (const [index, file] of selected.entries()) {
@@ -2635,7 +2637,6 @@ function ContentLibrary({ userId, workspace, runs, mediaConfigured, videoConfigu
   };
 
   const requestReplacement = (type: "source" | "asset", item: { id: string; name: string }) => {
-    if (!mediaConfigured) { notify("Connect OpenAI or Gemini first so the replacement can be analyzed."); return; }
     setReplacementTarget({ type, id: item.id, name: item.name });
     replacementInput.current?.click();
   };
@@ -2885,19 +2886,38 @@ function ContentLibrary({ userId, workspace, runs, mediaConfigured, videoConfigu
   const completed = activeJobs.filter((job) => job.status === "complete");
   const inProduction = activeJobs.filter((job) => ["approved", "running"].includes(job.status));
   const needsAttention = activeJobs.filter((job) => job.status === "failed");
-  const remaining = Math.max(0, summary.monthlyCapCents - summary.approvedThisMonthCents);
+  // Assets that could not be created are reported on the Issues page, once each.
+  const failureNotes = [...new Set(needsAttention.filter((job) => Date.now() - new Date(job.updatedAt || job.createdAt).getTime() < 3 * 86_400_000)
+    .map((job) => `“${job.title}” could not be created${job.error ? `: ${job.error}` : "."} Create it again from where it was requested.`))].slice(0, 5);
+  const failureKey = failureNotes.join("\n");
+  useEffect(() => { if (failureKey) onIssuesFound(workspace.id, { attention: failureKey.split("\n") }); }, [failureKey, workspace.id]);
+  const deleteGenerated = async (job: MediaJob) => {
+    if (!window.confirm(`Delete “${job.title}” from this project’s Content Library? If the brand book uses it, a new picture is made in its place.`)) return;
+    setWorking(job.id);
+    try {
+      const response = await apiFetch("/api/media", { method: "POST", body: JSON.stringify({ action: "delete", id: job.id }) });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "The asset could not be deleted.");
+      applyMediaResponse(data);
+      notify("Asset deleted from this project.");
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "The asset could not be deleted.");
+    } finally {
+      setWorking("");
+    }
+  };
   const activeProposals = proposals.filter((proposal) => proposal.status !== "cancelled");
   const waitingProposals = activeProposals.filter((proposal) => proposal.status === "awaiting_approval");
   const producedProposals = activeProposals.filter((proposal) => proposal.status === "complete");
   const completedMedia: SourceMediaAsset[] = completed.map((job) => ({ id: job.id, kind: job.kind, name: job.title, url: job.assetUrl, role: "Generated asset", tags: [job.kind, "generated"], recommendation: "reuse" }));
 
   return <div className="op-stack">
-    <div className="op-heading"><div className="op-eyebrow">Creative production and saved assets</div><h1>Content library</h1><p>The agent evaluates existing work and proposes new assets from this project's Brand. You approve the estimated spend before paid production starts.</p></div>
+    <div className="op-heading"><div className="op-eyebrow">Creative production and saved assets</div><h1>Content library</h1><p>Every image, video and file this project can use: what you uploaded, what was found in your sources, and what the agent created. Spending is on the Costs page.</p></div>
     <input ref={replacementInput} className="op-hidden-input" type="file" accept=".pdf,.pptx,.docx,.txt,.md,.csv,.svg,image/*,video/*" onChange={(event) => void replaceAsset(event.target.files)} />
 
     {((workspace.sourceMedia || []).length > 0 || (workspace.materials || []).length > 0 || (workspace.sources || []).length > 0) && <section className="op-project-assets-ready"><div className="op-section-title"><div><small>ALREADY SAVED WITH THIS PROJECT</small><h2>Assets available to the agent</h2><p>Browse the full set here. Preview images and video without leaving Market Agent; replace or delete anything that should no longer be used.</p></div><em>{(workspace.sourceMedia || []).length + (workspace.materials || []).length + (workspace.sources || []).length}</em></div>{(workspace.sourceMedia || []).length > 0 && <SourceMediaStrip media={workspace.sourceMedia || []} title="Reusable images and video" subtitle="Extracted from connected project sources and available for campaign work." limit={(workspace.sourceMedia || []).length} managing onDelete={deleteSourceMedia} onReplace={(item) => requestReplacement("source", item)} />}{((workspace.materials || []).length > 0 || (workspace.sources || []).length > 0) && <div className="op-saved-source-list">{(workspace.materials || []).map((material) => <div key={material.id}><MaterialIcon kind={material.kind} /><span><strong>{material.name}</strong><small>Uploaded and already analyzed</small></span><em>Saved</em></div>)}{(workspace.sources || []).map((source) => <a key={source.id} href={source.url} target="_blank" rel="noreferrer"><SourceServiceIcon url={source.url} /><span><strong>{source.label}</strong><small>{source.url}</small></span><em>Open source <ArrowRight size={12} /></em></a>)}</div>}</section>}
 
-    <section className="op-existing-assets"><div className="op-existing-assets__head"><div><small>ADD MORE · OPTIONAL</small><h2>Add another asset</h2><p>Upload PDF, deck, document, SVG, image, or video files—or add a public Figma, Slides, or asset link.</p></div><button onClick={() => assetInput.current?.click()} disabled={!mediaConfigured || Boolean(assetWorking)}><UploadCloud size={16} />{assetWorking || "Upload new assets"}</button><input ref={assetInput} type="file" multiple accept=".pdf,.pptx,.docx,.txt,.md,.csv,.svg,image/*,video/*" onChange={(event) => void uploadAssets(event.target.files)} /></div><div className="op-asset-link"><Link2 size={15} /><input value={assetLink} onChange={(event) => setAssetLink(event.target.value)} placeholder="Optional: paste another public asset link" /><button onClick={() => void addAssetLink()} disabled={!assetLink.trim() || Boolean(assetWorking)}>Add and analyze</button></div>{!mediaConfigured && <div className="op-asset-setup"><KeyRound size={15} /> Connect OpenAI or Gemini first so the agent can evaluate newly added work.</div>}</section>
+    <section className="op-existing-assets"><div className="op-existing-assets__head"><div><small>ADD</small><h2>Add images and files</h2><p>Upload images, video, PDF, deck, document or SVG files, or add a public Figma, Slides or asset link. Images you add here are used in the brand book and campaigns.</p></div><button onClick={() => assetInput.current?.click()} disabled={Boolean(assetWorking)}><UploadCloud size={16} />{assetWorking || "Upload new assets"}</button><input ref={assetInput} type="file" multiple accept=".pdf,.pptx,.docx,.txt,.md,.csv,.svg,image/*,video/*" onChange={(event) => void uploadAssets(event.target.files)} /></div><div className="op-asset-link"><Link2 size={15} /><input value={assetLink} onChange={(event) => setAssetLink(event.target.value)} placeholder="Optional: paste another public asset link" /><button onClick={() => void addAssetLink()} disabled={!assetLink.trim() || Boolean(assetWorking)}>Add and analyze</button></div>{!mediaConfigured && <div className="op-asset-setup"><KeyRound size={15} /> Files are saved now. Connect OpenAI or Gemini in Integrations to have the agent describe and tag them.</div>}</section>
 
     {assets.length > 0 && <section className="op-asset-decisions"><div className="op-section-title"><div><small>AGENT DECISIONS</small><h2>What to use, change, or retire</h2><p>Double-click an asset name or description to correct it.</p></div><em>{assets.length}</em></div><div className="op-asset-grid">{assets.map((asset) => <ProjectAssetDecisionCard
       key={asset.id}
@@ -2919,12 +2939,6 @@ function ContentLibrary({ userId, workspace, runs, mediaConfigured, videoConfigu
 
     {producedProposals.length > 0 && <section className="op-proposal-section"><div className="op-section-title"><div><small>APPROVED DELIVERABLES</small><h2>Created documents and decks</h2></div><em>{producedProposals.length}</em></div><div className="op-produced-list">{producedProposals.map((proposal) => <article key={proposal.id}><span>{proposal.kind === "deck" ? <LayoutDashboard size={18} /> : <FileText size={18} />}</span><div><strong>{proposal.title}</strong><small>{proposal.kind === "deck" ? "Presentation deck · PDF" : "PDF document"}</small></div><button onClick={() => void downloadProjectFile(proposal.id, "proposal", `${proposal.title}.pdf`)} disabled={assetWorking === proposal.id}><ArrowRight size={14} />{assetWorking === proposal.id ? "Downloading…" : "Download"}</button></article>)}</div></section>}
 
-    <section className="op-media-budget">
-      <div><span><ShieldCheck size={20} /></span><div><small>YOUR MONTHLY APPROVAL LIMIT</small><strong>{money(summary.monthlyCapCents)} across all projects</strong><p>{money(summary.actualThisMonthCents)} estimated provider usage · {money(summary.approvedThisMonthCents)} approved maximum · {money(remaining)} still available</p></div><label className="op-budget-edit"><span>Monthly maximum</span><div><i>$</i><input type="number" min="0" max="10000" step="1" value={budgetDraft} onChange={(event) => { budgetDirty.current = true; setBudgetDraft(event.target.value); }} /><button onClick={() => void saveBudget()} disabled={budgetSaving}>{budgetSaving ? "Saving…" : "Save limit"}</button></div></label></div>
-      <div className="op-budget-meter"><i style={{ width: `${Math.min(100, Math.round((summary.approvedThisMonthCents / Math.max(1, summary.monthlyCapCents)) * 100))}%` }} /></div>
-      <small>Image and video requests use your private API connection, so the provider charges your account—not Market Agent’s. Every asset needs separate approval, and Market Agent blocks requests above this limit. Provider invoices can differ from estimates; use a provider-side billing limit too when available. Set this limit to $0 to disable paid production.</small>
-    </section>
-
     <section className="op-media-create">
       <div className="op-media-create__head"><div><span><WandSparkles size={19} /></span><div><strong>Let the agent create the asset</strong><p>No form to complete. Add a correction only if you want one; otherwise the project context drives the creative.</p></div></div>{!mediaConfigured && <em>Connect OpenAI or Gemini</em>}</div>
       <textarea value={direction} onChange={(event) => setDirection(event.target.value)} placeholder="Optional correction, e.g. make it energetic and cinematic. Leave blank for the agent to decide." />
@@ -2936,12 +2950,73 @@ function ContentLibrary({ userId, workspace, runs, mediaConfigured, videoConfigu
 
     {inProduction.length > 0 && <section className="op-media-section"><div className="op-section-title"><div><small>CLOUD PRODUCTION</small><h2>Creating now</h2></div><LoaderCircle className="spin" size={18} /></div><div className="op-media-job-list">{inProduction.map((job) => <MediaJobCard key={job.id} job={job} working />)}</div></section>}
 
-    {needsAttention.length > 0 && <section className="op-media-section"><div className="op-section-title"><div><small>NEEDS ATTENTION</small><h2>Production issues</h2></div><em>{needsAttention.length}</em></div><div className="op-media-job-list">{needsAttention.map((job) => <MediaJobCard key={job.id} job={job} working={false} />)}</div></section>}
-
-    <section className="op-media-section"><div className="op-section-title"><div><small>SAVED MEDIA</small><h2>Generated assets</h2></div><em>{completed.length}</em></div>{loading ? <div className="op-media-loading"><LoaderCircle className="spin" size={19} /> Opening media library…</div> : completed.length ? <div className="op-media-gallery">{completed.map((job, index) => <article key={job.id}><button className="op-media-gallery__preview" onClick={() => setPreview({ items: completedMedia, index })}>{job.kind === "video" ? <VideoCover src={job.assetUrl} label={job.title} /> : <img src={job.assetUrl} alt={job.title} />}<span>Preview</span></button><div><span>{job.kind === "video" ? <Video size={15} /> : <ImageIcon size={15} />}</span><div><strong>{job.title}</strong><small>{job.actualCostCents == null ? `Approved estimate up to ${money(job.approvedBudgetCents)}` : `${money(job.actualCostCents)} usage estimate`} · {new Date(job.createdAt).toLocaleDateString()}</small></div><button onClick={() => setPreview({ items: completedMedia, index })} aria-label="Preview media"><ArrowRight size={15} /></button></div></article>)}</div> : <div className="op-empty op-empty--media"><span><ImageIcon size={22} /></span><h2>No generated media yet.</h2><p>The agent can prepare the first image or video brief above without spending anything.</p></div>}</section>
+    <section className="op-media-section"><div className="op-section-title"><div><small>SAVED MEDIA</small><h2>Generated assets</h2></div><em>{completed.length}</em></div>{loading ? <div className="op-media-loading"><LoaderCircle className="spin" size={19} /> Opening media library…</div> : completed.length ? <div className="op-media-gallery">{completed.map((job, index) => <article key={job.id}><button className="op-media-gallery__preview" onClick={() => setPreview({ items: completedMedia, index })}>{job.kind === "video" ? <VideoCover src={job.assetUrl} label={job.title} /> : <img src={job.assetUrl} alt={job.title} />}<span>Preview</span></button><div><span>{job.kind === "video" ? <Video size={15} /> : <ImageIcon size={15} />}</span><div><strong>{job.title}</strong><small>{new Date(job.createdAt).toLocaleDateString()}</small></div><button className="danger" onClick={() => void deleteGenerated(job)} disabled={working === job.id} aria-label={`Delete ${job.title}`} title="Delete"><Trash2 size={15} /></button></div></article>)}</div> : <div className="op-empty op-empty--media"><span><ImageIcon size={22} /></span><h2>No generated media yet.</h2><p>Pictures made for the brand book and campaigns are saved here and reused.</p></div>}</section>
 
     <section className="op-media-section"><div className="op-section-title"><div><small>WRITING AND CHANNEL PACKS</small><h2>Social content</h2></div><em>{runs.length}</em></div>{runs.length ? <div className="op-run-list">{runs.map((run) => <RunRow key={run.id} run={run} onOpen={onOpen} />)}</div> : <div className="op-empty op-empty--compact"><span><FileText size={22} /></span><h2>No social content pack yet.</h2><p>Run the agent to create channel copy and a publishing queue.</p><button onClick={onStart}><Sparkles size={15} /> Open agent</button></div>}</section>
     {preview && <MediaPreviewOverlay items={preview.items} index={preview.index} onIndex={(index) => setPreview((current) => current ? { ...current, index } : current)} onClose={closePreview} />}
+  </div>;
+}
+
+function CostsPage({ workspace, notify }: { workspace: ProductWorkspace; notify: (message: string) => void }) {
+  const [jobs, setJobs] = useState<MediaJob[]>([]);
+  const [summary, setSummary] = useState<MediaBudgetSummary>({ monthlyCapCents: 2500, approvedThisMonthCents: 0, actualThisMonthCents: 0, billingOwner: "user" });
+  const [budgetDraft, setBudgetDraft] = useState("25.00");
+  const [budgetSaving, setBudgetSaving] = useState(false);
+  const budgetDirty = useRef(false);
+  const [loading, setLoading] = useState(true);
+  const apply = (data: { jobs?: MediaJob[]; summary?: MediaBudgetSummary }) => {
+    if (data.jobs) setJobs(data.jobs);
+    if (data.summary) {
+      setSummary(data.summary);
+      if (!budgetDirty.current) setBudgetDraft((data.summary.monthlyCapCents / 100).toFixed(2));
+    }
+  };
+  useEffect(() => {
+    let active = true;
+    apiFetch(`/api/media?projectId=${encodeURIComponent(workspace.id)}`)
+      .then(async (response) => {
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || "Costs could not be opened.");
+        if (active) apply(data);
+      })
+      .catch((error) => { if (active) notify(error instanceof Error ? error.message : "Costs could not be opened."); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [workspace.id]);
+  const saveBudget = async () => {
+    const dollars = Number(budgetDraft);
+    if (!Number.isFinite(dollars) || dollars < 0) { notify("Enter a valid monthly amount."); return; }
+    const monthlyCapCents = Math.round(dollars * 100);
+    setBudgetSaving(true);
+    try {
+      const response = await apiFetch("/api/media", { method: "POST", body: JSON.stringify({ action: "set-budget", monthlyCapCents }) });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "The monthly limit could not be saved.");
+      budgetDirty.current = false;
+      apply(data);
+      notify(`Monthly creative-production limit set to ${money(monthlyCapCents)} across your account.`);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "The monthly limit could not be saved.");
+    } finally {
+      setBudgetSaving(false);
+    }
+  };
+  const remaining = Math.max(0, summary.monthlyCapCents - summary.approvedThisMonthCents);
+  const charged = jobs.filter((job) => ["complete", "failed", "approved", "running"].includes(job.status) && (job.actualCostCents ?? job.approvedBudgetCents) > 0);
+  return <div className="op-stack">
+    <div className="op-heading"><div className="op-eyebrow">Image and video production</div><h1>Costs</h1><p>What creating images and video has cost, and the monthly limit Market Agent will not go over.</p></div>
+    <section className="op-media-budget">
+      <div><span><ShieldCheck size={20} /></span><div><small>YOUR MONTHLY APPROVAL LIMIT</small><strong>{money(summary.monthlyCapCents)} across all projects</strong><p>{money(summary.actualThisMonthCents)} estimated provider usage · {money(summary.approvedThisMonthCents)} approved maximum · {money(remaining)} still available</p></div><label className="op-budget-edit"><span>Monthly maximum</span><div><i>$</i><input type="number" min="0" max="10000" step="1" value={budgetDraft} onChange={(event) => { budgetDirty.current = true; setBudgetDraft(event.target.value); }} /><button onClick={() => void saveBudget()} disabled={budgetSaving}>{budgetSaving ? "Saving…" : "Save limit"}</button></div></label></div>
+      <div className="op-budget-meter"><i style={{ width: `${Math.min(100, Math.round((summary.approvedThisMonthCents / Math.max(1, summary.monthlyCapCents)) * 100))}%` }} /></div>
+      <small>Image and video requests use your private API connection, so the provider charges your account—not Market Agent’s. Every asset needs separate approval, and Market Agent blocks requests above this limit. Provider invoices can differ from estimates; use a provider-side billing limit too when available. Set this limit to $0 to disable paid production.</small>
+    </section>
+
+    <section className="op-media-section"><div className="op-section-title"><div><small>THIS PROJECT</small><h2>What each asset cost</h2></div><em>{charged.length}</em></div>
+      {loading ? <div className="op-media-loading"><LoaderCircle className="spin" size={19} /> Opening costs…</div> : charged.length ? <div className="op-cost-list">{charged.map((job) => <div key={job.id}>
+        <span>{job.kind === "video" ? <Video size={15} /> : <ImageIcon size={15} />}</span><strong>{job.title}</strong><small>{new Date(job.createdAt).toLocaleDateString()} · {mediaStatusLabel(job.status)}</small>
+        <em>{job.actualCostCents == null ? `up to ${money(job.approvedBudgetCents)}` : money(job.actualCostCents)}</em></div>)}</div>
+        : <div className="op-empty op-empty--compact"><span><Wallet size={22} /></span><h2>Nothing spent yet.</h2><p>Costs appear here when the agent creates an image or a video.</p></div>}
+    </section>
   </div>;
 }
 

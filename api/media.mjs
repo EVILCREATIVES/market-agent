@@ -1,5 +1,5 @@
 import { requireUser } from "../server/auth.mjs";
-import { approveMediaJob, cancelMediaJob, listMediaJobs, prepareMediaJob, setMediaBudget } from "../server/media.mjs";
+import { approveMediaJob, cancelMediaJob, deleteMediaJob, listMediaJobs, prepareMediaJob, setMediaBudget } from "../server/media.mjs";
 import { loadUserApiEnv } from "../server/user-api-credentials.mjs";
 
 export const config = { maxDuration: 300 };
@@ -17,6 +17,7 @@ export default async function handler(req, res) {
     if (action === "prepare") return res.status(200).json(await prepareMediaJob(userId, req.body, userApiEnv));
     if (action === "approve") return res.status(200).json(await approveMediaJob(userId, req.body, userApiEnv));
     if (action === "cancel") return res.status(200).json(await cancelMediaJob(userId, req.body));
+    if (action === "delete") return res.status(200).json(await deleteMediaJob(userId, req.body, userApiEnv));
     return res.status(400).json({ error: "Unknown media action." });
   } catch (error) {
     return res.status(error.statusCode || 500).json({ error: error.message || "Media request failed." });

@@ -504,3 +504,9 @@
 @media (max-width: 760px) { .byb-application-list > figure { grid-template-columns: minmax(0, 1fr); } }
 .byb-application-list > figure > figcaption p { margin: 0; font-size: 14px; line-height: 1.45; }
 .byb-application-list > figure > figcaption p b { display: block; font-size: 11px; letter-spacing: .07em; text-transform: uppercase; color: var(--byb-muted); }
+/* Choosing a library picture for a mock-up. */
+.byb-library-pick summary { cursor: pointer; font-size: 13px; font-weight: 650; color: var(--byb-accent-ui); }
+.byb-library-pick > div { display: grid; grid-template-columns: repeat(auto-fill, minmax(64px, 1fr)); gap: 6px; margin: 8px 0; }
+.byb-library-pick > div button { aspect-ratio: 1; padding: 0; overflow: hidden; border: 1px solid var(--byb-line); border-radius: 6px; background: #efeee9; cursor: pointer; font-size: 10px; }
+.byb-library-pick > div button.chosen { border-color: var(--byb-accent-ui); box-shadow: 0 0 0 2px var(--byb-accent-ui); }
+.byb-library-pick img { width: 100%; height: 100%; object-fit: contain; cursor: pointer; }

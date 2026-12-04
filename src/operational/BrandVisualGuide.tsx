@@ -203,13 +203,15 @@ function FigmaReferences({ projectId, sources, hidden, busy, onAdd, onRemove }: 
   </section>;
 }
 
-export default function BrandVisualGuide({ system, workspace, onBrand, artwork, urlFor, generated, generating, artworkStatus, onGenerate, onAdoptLogo, onEdit, hiddenReferences = [], onAddReference, onRemoveReference, answers = [], choices = {}, onChoose, onAddLogo, notify }: {
+export default function BrandVisualGuide({ system, workspace, onBrand, artwork, urlFor, generated, generating, artworkStatus, onGenerate, onAdoptLogo, onEdit, hiddenReferences = [], onAddReference, onRemoveReference, answers = [], choices = {}, onChoose, onAddLogo, notify, library = [], onPickPicture }: {
   /** Saves a corrected entry. Left out, the guide is read-only. */
   onEdit?: SaveEntry; hiddenReferences?: string[];
   onAddReference?: (url: string, label: string) => Promise<unknown>; onRemoveReference?: (url: string) => Promise<unknown>;
   /** Which version of each picture the owner chose, and the action that saves a choice. */
   /** Adds a logo version the creative director proposed. */
   onAddLogo?: (suggestion: LogoSuggestion) => Promise<unknown>; notify?: (text: string) => void;
+  /** Pictures from the content library that can be put into a mock-up. An empty id goes back to the generated picture. */
+  library?: BrandReference[]; onPickPicture?: (index: number, referenceId: string) => Promise<unknown>;
   choices?: ArtworkChoices; onChoose?: (index: number, style: ArtworkStyle) => Promise<unknown>;
   /** Answers given to the "Before it goes out" questions when this version was approved. */
   answers?: { question: string; answer: string }[];
@@ -459,6 +461,15 @@ export default function BrandVisualGuide({ system, workspace, onBrand, artwork, 
               <p><b>The rule it shows</b> {application.rule}</p>
               {!url && !reference && <small>The picture for this mock-up is still being made.</small>}
               {versions(index, artwork?.applicationOptions[index])}
+              {onPickPicture && library.length > 0 && <details className="byb-library-pick"><summary>Use a picture from your content library</summary>
+                <div>{library.map((picture) => {
+                  const preview = urlFor(picture);
+                  return <button type="button" key={picture.id} className={reference?.id === picture.id ? "chosen" : ""} disabled={generating} title={picture.name}
+                    onClick={(event) => { event.stopPropagation(); void onPickPicture(index, picture.id); }}>
+                    {preview ? <img src={preview} alt={picture.name} loading="lazy" /> : <span>{picture.name}</span>}</button>;
+                })}</div>
+                {reference && reference.source !== "generated" && <button type="button" className="byb-textlink" disabled={generating} onClick={() => void onPickPicture(index, "")}>Use a generated picture instead</button>}
+              </details>}
               {generated.filter((item) => item.index === index && item.job.status === "failed").map(({ format, job }) => <p key={format} role="status">{job.error || "Artwork generation failed. Try again."}</p>)}
             </figcaption>
           </figure>;

@@ -22,7 +22,7 @@ export async function listMediaJobs(userId, projectId, env = process.env) {
   const safeProjectId = requiredText(projectId, "Choose a project first.", 200);
   const result = await getPool(env).query(
     `SELECT * FROM market_agent_media_jobs
-     WHERE user_id = $1 AND project_id = $2
+     WHERE user_id = $1 AND project_id = $2 AND COALESCE(usage ? 'hidden', false) = false
      ORDER BY created_at DESC
      LIMIT 100`,
     [userId, safeProjectId],
@@ -70,9 +70,11 @@ export async function prepareMediaJob(userId, payload, env = process.env, artwor
       AND usage->'brandArtwork'->>'signature' = $3 AND usage->'brandArtwork'->>'format' = $4 ORDER BY created_at DESC LIMIT 1`,
     [userId, projectId, artwork.signature, artwork.format],
   )).rows[0];
-  if (previous && (!["cancelled", "failed"].includes(previous.status) || artwork.automatic && previous.status === "failed")) return { job: serializeJob(previous, env) };
+  // Asked for by hand ("Regenerate"), a finished picture is made again; only work still under way is returned as is.
+  const settled = previous && ["cancelled", "failed", ...(artwork.automatic ? [] : ["complete"])].includes(previous.status);
+  if (previous && (!settled || artwork.automatic && previous.status === "failed")) return { job: serializeJob(previous, env) };
   const artworkId = artwork && createHash("sha256").update(JSON.stringify([userId, projectId, artwork.signature, artwork.format, previous?.id || ""])).digest("hex");
-  const metadata = artwork ? { brandArtwork: { signature: artwork.signature, format: artwork.format } } : {};
+  const metadata = artwork ? { brandArtwork: { signature: artwork.signature, format: artwork.format, ...(Number.isInteger(artwork.slot) ? { slot: artwork.slot } : {}) } } : {};
   const imageTask = sourceAssetId ? "media.edit" : "media.image";
   const job = {
     id: artworkId || randomUUID(),
@@ -113,10 +115,49 @@ export async function brandArtworkJobs(userId, projectId, signatures, env = proc
   const { rows } = await getPool(env).query(
     `SELECT DISTINCT ON (usage->'brandArtwork'->>'signature', usage->'brandArtwork'->>'format') *
       FROM market_agent_media_jobs WHERE user_id=$1 AND project_id=$2 AND usage->'brandArtwork'->>'signature'=ANY($3::text[])
+        AND COALESCE(usage ? 'hidden', false) = false
       ORDER BY usage->'brandArtwork'->>'signature', usage->'brandArtwork'->>'format', created_at DESC`,
     [userId, projectId, signatures],
   );
   return rows.map((row) => ({ ...row.usage.brandArtwork, job: serializeJob(row, env) }));
+}
+
+// Records which picture of the brand book each job was made for (study 0, the imagery example, ...),
+// so the picture can be found again after the draft is rewritten and its signature changes.
+export async function rememberArtworkSlots(userId, projectId, entries, env = process.env) {
+  if (!entries.length) return;
+  await getPool(env).query(
+    `UPDATE market_agent_media_jobs job SET usage = jsonb_set(job.usage, '{brandArtwork,slot}', to_jsonb(known.slot))
+      FROM unnest($3::text[], $4::int[]) AS known(signature, slot)
+      WHERE job.user_id=$1 AND job.project_id=$2 AND job.usage->'brandArtwork'->>'signature' = known.signature
+        AND NOT (job.usage->'brandArtwork' ? 'slot')`,
+    [userId, projectId, entries.map(({ signature }) => signature), entries.map(({ slot }) => slot)],
+  );
+}
+
+// The newest finished picture for each slot, whatever draft it was made for.
+export async function reusableBrandArtwork(userId, projectId, slots, env = process.env) {
+  if (!slots.length) return [];
+  const { rows } = await getPool(env).query(
+    `SELECT DISTINCT ON (usage->'brandArtwork'->>'slot', usage->'brandArtwork'->>'format') *
+      FROM market_agent_media_jobs WHERE user_id=$1 AND project_id=$2 AND status='complete' AND asset_url <> ''
+        AND usage->'brandArtwork'->>'slot' = ANY($3::text[]) AND COALESCE(usage ? 'hidden', false) = false
+      ORDER BY usage->'brandArtwork'->>'slot', usage->'brandArtwork'->>'format', created_at DESC`,
+    [userId, projectId, slots.map(String)],
+  );
+  return rows.map((row) => ({ slot: Number(row.usage.brandArtwork.slot), format: row.usage.brandArtwork.format, job: serializeJob(row, env) }));
+}
+
+// Removes a finished or failed asset from the library. The spend it caused stays counted.
+export async function deleteMediaJob(userId, payload, env = process.env) {
+  const id = requiredText(payload?.id, "The media request is missing.", 100);
+  const { rows: [row] } = await getPool(env).query(
+    `UPDATE market_agent_media_jobs SET usage = COALESCE(usage, '{}'::jsonb) || '{"hidden":true}'::jsonb, updated_at = NOW()
+      WHERE id = $1 AND user_id = $2 AND status IN ('complete', 'failed', 'cancelled') RETURNING project_id`,
+    [id, userId],
+  );
+  if (!row) throw httpError(409, "Only a finished asset can be deleted.");
+  return listMediaJobs(userId, row.project_id, env);
 }
 
 export async function generateBrandArtwork(userId, payload, env, artwork, { defer = false } = {}) {

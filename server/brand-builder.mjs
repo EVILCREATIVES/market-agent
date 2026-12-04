@@ -16,7 +16,7 @@ import { brandArtworkCandidates, brandDesignMaterials, normalizeVisualGuide, ope
 import { completeSemanticNetwork, nodeSemantics, normalizeSemanticDepth, semanticRelation, signForms, terms } from "./brand-semantics.mjs";
 import { consumeAiUsage } from "./billing.mjs";
 import { getPool, loadProjectForSectorResearch } from "./db.mjs";
-import { brandArtworkJobs, generateBrandArtwork, runQueuedBrandArtworkJob } from "./media.mjs";
+import { brandArtworkJobs, generateBrandArtwork, rememberArtworkSlots, reusableBrandArtwork, runQueuedBrandArtworkJob } from "./media.mjs";
 import { backgroundQueueEnabled, enqueueBackgroundWakes } from "./background-queue.mjs";
 import { loadUserApiEnv } from "./user-api-credentials.mjs";
 
@@ -866,6 +866,19 @@ function publicationArtworkIndices(system) {
   return system ? [...(system.design?.applications || []).flatMap((_, index) => [index, illustrationIndex(index)]).filter((index) => brandStudyArtwork(system, index)), PHOTOGRAPHY_INDEX, illustrationIndex(PHOTOGRAPHY_INDEX), ...(system.design?.motion?.transition ? [STORYBOARD_INDEX] : []), ...LOGO_CONCEPTS.map(({ index }) => index)] : [];
 }
 
+// The pictures made for this brand book. A picture made for an earlier draft is kept for the same
+// place in the rewritten draft, so rebuilding does not pay for new pictures; "Regenerate" replaces one.
+async function savedArtwork(userId, projectId, system, env) {
+  const entries = publicationArtworkIndices(system).map((slot) => ({ slot, signature: brandStudyArtwork(system, slot).signature }));
+  await rememberArtworkSlots(userId, projectId, entries, env);
+  const jobs = await brandArtworkJobs(userId, projectId, entries.map(({ signature }) => signature), env);
+  const made = new Set(jobs.map(({ signature }) => signature));
+  const kept = await reusableBrandArtwork(userId, projectId, entries.filter(({ signature }) => !made.has(signature)).map(({ slot }) => slot), env);
+  const signatures = new Map(entries.map(({ slot, signature }) => [slot, signature]));
+  return [...jobs.map((entry) => ({ ...entry, index: entries.find(({ signature }) => signature === entry.signature)?.slot })),
+    ...kept.map(({ slot, format, job }) => ({ signature: signatures.get(slot), format, job, index: slot }))];
+}
+
 export function missingArtworkSlots(system, workspace, assets) {
   if (!system) return [];
   const candidates = brandArtworkCandidates(workspace, assets);
@@ -909,7 +922,7 @@ async function createStudyArtwork(account, workspace, data, body, accessEnv, { d
   const vector = body.format === "svg";
   const prompt = buildStudyArtworkPrompt(system, study, body.format, logo, accessEnv);
   const job = await generateBrandArtwork(account.userId, { projectId: workspace.id, sourceAssetId: vector ? "" : body.sourceAssetId }, accessEnv, {
-    signature, format: body.format, prompt, title: logo ? `${logo.name} logo concept` : `${study.format} · ${vector ? "Vector study" : "Image study"}`, automatic,
+    signature, slot: index, format: body.format, prompt, title: logo ? `${logo.name} logo concept` : `${study.format} · ${vector ? "Vector study" : "Image study"}`, automatic,
     aspectRatio: study.layout === "poster" ? "3:2" : "1:1",
   }, { defer });
   return { index, format: body.format, job };
@@ -920,7 +933,7 @@ async function fillStudyArtwork(account, workspace, data, version, env, { inline
   if (!system || !behaviorEnabled(env, "brand.automaticArtwork")) return { generated: [], issue: "" };
   const { assets } = await listProjectAssets(account.userId, workspace.id, env);
   const slots = missingArtworkSlots(system, workspace, assets).map((slot) => ({ ...slot, version }));
-  const previous = await brandArtworkJobs(account.userId, workspace.id, slots.map(({ signature }) => signature), env);
+  const previous = await savedArtwork(account.userId, workspace.id, system, env);
   const missing = slots.filter((slot) => !previous.some(({ signature, format, job }) => signature === slot.signature && format === slot.format
     && ["complete", "running", "failed"].includes(job.status)));
   if (!missing.length) return { generated: [], issue: "" };
@@ -971,9 +984,8 @@ export async function brandBuilderRequest(account, projectId, body = {}, env = p
       readSavedBrand(database, account.userId, projectId, env), listProjectAssets(account.userId, projectId, env),
     ]);
     const system = publicationSystem(saved, Number(body.version));
-    const indices = new Map(publicationArtworkIndices(system).map((index) => [brandStudyArtwork(system, index).signature, index]));
-    const jobs = await brandArtworkJobs(account.userId, projectId, [...indices.keys()], env);
-    return { candidates: brandArtworkCandidates(workspace, assets), suppliedLogo: libraryBrandLogo(workspace, assets), generated: jobs.map(({ signature, format, job }) => ({ index: indices.get(signature), format, job })) };
+    const jobs = system ? await savedArtwork(account.userId, projectId, system, env) : [];
+    return { candidates: brandArtworkCandidates(workspace, assets), suppliedLogo: libraryBrandLogo(workspace, assets), generated: jobs.map(({ index, format, job }) => ({ index, format, job })) };
   }
   await ensureBuilderTables(database);
   const { rows } = await database.query("SELECT revision, data FROM market_agent_brand_builds WHERE user_id = $1 AND project_id = $2", [account.userId, projectId]);
@@ -1081,6 +1093,20 @@ export async function brandBuilderRequest(account, projectId, body = {}, env = p
       brand: { logoVariants: [...existing, { id: randomUUID(), name, usage: body.usage, url, createdAt: at }] },
       protectedFields: [...new Set([...(workspace.protectedFields || []), "brand.logoVariants"])],
     };
+  } else if (action === "set-study-picture") {
+    // The owner puts a picture from the content library into a mock-up, or goes back to the generated one.
+    const study = draft.system?.design?.applications?.[Number(body.index)];
+    const id = clean(body.referenceId, 100);
+    if (!study) throw fail("Choose a mock-up from the saved draft.");
+    if (id) {
+      const { assets } = await listProjectAssets(account.userId, projectId, env);
+      const found = brandArtworkCandidates(workspace, assets).find((candidate) => candidate.id === id);
+      if (!found) throw fail("That picture is no longer in the content library.");
+      draft.system.design.references = [...array(draft.system.design.references).filter((entry) => entry.id !== id),
+        { id, name: found.name, source: found.source, observation: found.role || "Chosen from the content library" }];
+      study.referenceId = id;
+    } else study.referenceId = "none";
+    draft.dirty = true;
   } else if (action === "choose-artwork") {
     // The owner picks the realistic or the illustrated version of one picture.
     const index = Number(body.index);

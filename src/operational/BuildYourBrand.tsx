@@ -153,7 +153,7 @@ export default function BuildYourBrand({ workspace, onWorkspaceUpdate, sources, 
   const readingSources = showDraft ? discovery?.sources : approved.sources;
   const readingFoundation = showDraft ? foundation : approved.foundation;
   const readingVersion = showDraft ? 0 : approved.version;
-  const { artwork, urlFor, generated, refreshArtwork } = useBrandArtwork(readingSystem, workspace, readingVersion, data?.artChoices);
+  const { artwork, urlFor, generated, library, refreshArtwork } = useBrandArtwork(readingSystem, workspace, readingVersion, data?.artChoices);
   const savedLogo = publicationLogos(workspace.brand)[0];
   const logo = savedLogo ? { url: savedLogo.url, dark: savedLogo.usage === "dark" }
     : artwork?.logo ? { url: urlFor(artwork.logo), dark: false } : undefined;
@@ -376,6 +376,7 @@ export default function BuildYourBrand({ workspace, onWorkspaceUpdate, sources, 
               if (result) notify(`${suggestion.name} added to the brand.`);
               return result;
             }}
+            library={showDraft ? library : []} onPickPicture={(index, referenceId) => command("set-study-picture", { index, referenceId }, data.revision, "Changing the picture…")}
             choices={data.artChoices} onChoose={(index, style) => command("choose-artwork", { index, style })}
             onEdit={canEdit ? editEntry : undefined} hiddenReferences={data.hiddenReferences} answers={showDraft ? [] : approved?.checks}
             onAddReference={(url, label) => command("add-reference", { url, label })} onRemoveReference={(url) => command("remove-reference", { url })}
