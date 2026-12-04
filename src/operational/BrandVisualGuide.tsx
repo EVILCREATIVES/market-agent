@@ -445,28 +445,20 @@ export default function BrandVisualGuide({ system, workspace, onBrand, artwork, 
         <Rules {...editing} entries={[[proposedSpec.test(design.motion.timing) ? "Timing to test" : "Timing", design.motion.timing, "design.motion.timing"], ["Transition", design.motion.transition, "design.motion.transition"], ["Avoid", design.motion.avoid, "design.motion.avoid"]]} />
       </section>
       <section className="byb-guide-card" id="byb-guide-applications"><h3>The brand in use</h3>
-        <About what="Finished example pieces made with the rules above, each for one audience in one real situation."
+        <About what="Mock-ups: the brand shown as finished pieces in the place people meet them, each for one audience in one real situation."
           why="Rules are easier to follow when you can see them applied. These show what a correct piece looks like."
-          how="Use an example as the starting point for a similar piece: keep the arrangement, change the words and the picture. Download the mock-up to share it or brief a designer." />
+          how="Use a mock-up as the starting point for a similar piece: keep the arrangement, change the words and the picture. Download saves the whole mock-up, ready to share or to brief a designer." />
         <div className="byb-application-list">{design.applications.map((application, index) => {
           const { reference, url, dark, logo } = studies[index];
           return <figure key={application.format}>
             <DownloadableMockup fileName={`${system.name} - ${application.format}`} notify={notify} frame={mockupFrameFor(application.format)} headline={application.headline} copy={application.copy}
               image={url} alt={reference?.name} logo={logo && trimmed(logo.url)} name={system.name} dark={dark} />
-            <figcaption><strong>{application.format}</strong>{application.audience && <small>For {application.audience}{application.context ? ` · ${application.context}` : ""}</small>}{!url && !reference && <small>Placeholder artwork</small>}
-              <Editable path={`design.applications.${index}.rule`} value={application.rule} label="Rule" onSave={onEdit} busy={generating} />
-              <Editable hideValue path={`design.applications.${index}.headline`} value={application.headline} label="Headline" onSave={onEdit} busy={generating} />
-              <Editable hideValue path={`design.applications.${index}.copy`} value={application.copy} label="Copy" onSave={onEdit} busy={generating} />
+            <figcaption><strong>{application.format}</strong>
+              {application.audience && <p><b>Who it is for</b> {application.audience}</p>}
+              {application.context && <p><b>Where they see it</b> {application.context}</p>}
+              <p><b>The rule it shows</b> {application.rule}</p>
+              {!url && !reference && <small>The picture for this mock-up is still being made.</small>}
               {versions(index, artwork?.applicationOptions[index])}
-              {reference && <a href={`#byb-reference-${reference.id}`}>{reference.source === "generated" ? "Generated artwork" : "View the image reference"}</a>}
-              {generated.some((item) => item.index === index) && <div className="byb-study-tools">{generated.filter((item) => item.index === index).map(({ format, job }) => {
-                const label = format === "svg" ? "SVG" : "image";
-                if (job.status === "complete" && job.assetUrl) return <a key={format} className="byb-outline" href={job.assetUrl} download={`${application.format}.${artworkExtensions[job.mimeType] || format}`}><Download size={13} /> Download the {label === "image" ? "picture only" : label}</a>;
-                if (["approved", "running"].includes(job.status)) return <small key={format} role="status">Generating {label}…</small>;
-                return job.status === "failed" && !reference ? <button type="button" key={format} className="byb-outline" disabled={generating} onClick={() => void onGenerate(index, format)}>
-                  <RotateCcw size={13} /> Retry {label}
-                </button> : null;
-              })}</div>}
               {generated.filter((item) => item.index === index && item.job.status === "failed").map(({ format, job }) => <p key={format} role="status">{job.error || "Artwork generation failed. Try again."}</p>)}
             </figcaption>
           </figure>;

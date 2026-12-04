@@ -502,3 +502,5 @@
 .byb-application-list > figure > figcaption { display: grid; gap: 8px; min-width: 0; }
 .byb-application-list > figure > figcaption > strong { font-size: 17px; }
 @media (max-width: 760px) { .byb-application-list > figure { grid-template-columns: minmax(0, 1fr); } }
+.byb-application-list > figure > figcaption p { margin: 0; font-size: 14px; line-height: 1.45; }
+.byb-application-list > figure > figcaption p b { display: block; font-size: 11px; letter-spacing: .07em; text-transform: uppercase; color: var(--byb-muted); }

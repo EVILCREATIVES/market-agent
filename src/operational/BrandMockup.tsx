@@ -54,8 +54,45 @@ export function Mockup({ frame, headline, copy, image, alt, logo, name, dark, gr
   </div>;
 }
 
-/** A mock-up with a button that saves the whole composed piece, not just its picture, as a PNG. */
-export function DownloadableMockup({ fileName, notify, ...props }: Parameters<typeof Mockup>[0] & { fileName: string; notify?: (text: string) => void }) {
+const sceneNote: Record<MockupFrame, string> = {
+  post: "Shown as a post in a social feed", ad: "Shown as an ad on a news page", web: "Shown in a browser window", slide: "Shown on a presentation screen",
+  print: "Shown as a poster on a wall", phone: "Shown on a phone", email: "Shown as an opened email",
+};
+
+/**
+ * The piece where people actually meet it: the post in a feed, the poster on a wall, the page in a
+ * browser. This is what makes it a mock-up instead of a flat layout.
+ */
+export function MockupScene({ context, ...props }: Parameters<typeof Mockup>[0] & { context?: string }) {
+  const { frame, name } = props;
+  const piece = <Mockup {...props} />;
+  const initial = name.trim().charAt(0).toUpperCase();
+  return <div className={`mock-scene mock-scene--${frame}`}>
+    {frame === "post" && <div className="mock-feed">
+      <div className="mock-feed-head"><b>{initial}</b><span><strong>{name.toLowerCase().replace(/\s+/g, "")}</strong><small>Sponsored</small></span><i>···</i></div>
+      {piece}
+      <div className="mock-feed-foot" aria-hidden="true"><i /><i /><i /><span /></div>
+    </div>}
+    {frame === "ad" && <div className="mock-page" aria-hidden={false}>
+      <div className="mock-page-bar" aria-hidden="true"><b /><span /><span /><span /></div>
+      <div className="mock-page-lines" aria-hidden="true"><b /><span /><span /><span /></div>
+      <div className="mock-page-ad"><small>Advertisement</small>{piece}</div>
+      <div className="mock-page-lines" aria-hidden="true"><span /><span /><span /></div>
+    </div>}
+    {frame === "email" && <div className="mock-mail">
+      <div className="mock-mail-head"><b>{initial}</b><span><strong>{name}</strong><small>to me</small></span></div>
+      <p className="mock-mail-subject">{props.headline}</p>
+      {piece}
+    </div>}
+    {frame === "slide" && <div className="mock-screen">{piece}<i aria-hidden="true" /></div>}
+    {frame === "print" && <div className="mock-wall">{piece}</div>}
+    {(frame === "web" || frame === "phone") && piece}
+    <small className="mock-scene-note">{sceneNote[frame]}{context ? ` · ${context}` : ""}</small>
+  </div>;
+}
+
+/** A mock-up with a button that saves the whole scene, not just its picture, as a PNG. */
+export function DownloadableMockup({ fileName, notify, ...props }: Parameters<typeof MockupScene>[0] & { fileName: string; notify?: (text: string) => void }) {
   const box = useRef<HTMLDivElement>(null);
   async function save() {
     if (!box.current) return;
@@ -69,6 +106,6 @@ export function DownloadableMockup({ fileName, notify, ...props }: Parameters<ty
       notify?.("The mock-up could not be saved as an image. One of its pictures may not allow copying.");
     }
   }
-  return <div className="mock-download"><div ref={box}><Mockup {...props} /></div>
+  return <div className="mock-download"><div ref={box}><MockupScene {...props} /></div>
     <button type="button" className="byb-outline" onClick={() => void save()}><Download size={13} /> Download mock-up</button></div>;
 }
