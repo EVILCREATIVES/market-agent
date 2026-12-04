@@ -848,7 +848,7 @@ function brandStudyArtwork(system, index) {
     : index === STORYBOARD_INDEX ? design?.motion?.transition ? {
       format: "Motion storyboard", headline: "A storyboard of four numbered frames, read left to right, showing one brand transition from its first moment to its last.",
       copy: [design.motion.transition, design.motion.timing].filter(Boolean).join(" "),
-      rule: "Draw four equal frames in one row with thin borders and the numerals 1 to 4 beneath them. Each frame shows the same layout one step further along the transition. No other text. Avoid: " + (design.motion.avoid || "abrupt effects"),
+      rule: "Draw four equal frames in one row with thin borders and the numerals 1 to 4 beneath them. Each frame is one clean, complete picture of the same scene a moment later. Show the change through the picture itself (closer, brighter, more revealed). Do not draw wipe lines, seams, bands, panel edges, overlays or interface elements inside a frame. No other text. Avoid: " + (design.motion.avoid || "abrupt effects"),
       layout: "poster", artworkKind: "illustration",
     } : null
     : reference ? { format: "Imagery example", headline: system.idea, copy: system.guidelines?.imagery, rule: design?.photography?.subject, layout: "poster",
