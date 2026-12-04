@@ -176,7 +176,7 @@ test("one creator-led draft uses the derived square with no purchase action", ()
   assert.throws(() => normalizeGuidedDraft({ ...input, direction: { ...direction, proof: "" } }, "", []), { statusCode: 502 });
 });
 
-test("a new interview asks all eight questions in order before generating a draft", () => {
+test("a new interview asks all nine questions in order before generating a draft", () => {
   const expected = [
     "What is it, and what does someone actually do with it?",
     "Who is it for? Describe one real person.",
@@ -186,6 +186,7 @@ test("a new interview asks all eight questions in order before generating a draf
     "What would you refuse to do, even if it helped growth?",
     "What should it never be mistaken for?",
     "What's one small detail you care about getting right?",
+    "How should it look? Describe the style in your own words, or name references you admire: an artist, a movement, an era, a film, a brand.",
   ];
   const data = emptyBrandBuild();
   data.draft.brief = "A previous project description should not cause the guide to skip the opening.";

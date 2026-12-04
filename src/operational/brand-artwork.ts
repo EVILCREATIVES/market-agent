@@ -10,7 +10,9 @@ export type ArtworkOptions = Partial<Record<ArtworkStyle, BrandReference>>;
 
 export type ArtworkFormat = "png" | "svg";
 export type GeneratedArtwork = { index: number; format: ArtworkFormat; job: MediaJob };
-export type ArtworkCatalog = { candidates?: BrandArtworkCandidate[]; generated?: GeneratedArtwork[]; suppliedLogo?: BrandReference };
+/** A mock-up composed by the model as HTML and CSS. `round` counts the look-and-revise passes it has had. */
+export type MockupLayout = { index: number; frame: string; html: string; round: number; final: boolean; headline: string; copy: string };
+export type ArtworkCatalog = { candidates?: BrandArtworkCandidate[]; generated?: GeneratedArtwork[]; suppliedLogo?: BrandReference; layouts?: MockupLayout[] };
 
 export interface BrandArtwork {
   cover?: BrandReference;
@@ -125,5 +127,5 @@ export function useBrandArtwork(system: BrandSystem | null | undefined, workspac
   const urlFor = (reference: BrandReference) => reference.source === "library"
     ? previews?.projectId === workspace.id ? previews.urls[reference.id] : undefined
     : reference.source === "generated" ? reference.url : workspace.sourceMedia.find(({ id, url }) => id === reference.id && /^https:\/\//i.test(url))?.url;
-  return { artwork, urlFor, generated: catalog?.generated || [], library, refreshArtwork };
+  return { artwork, urlFor, generated: catalog?.generated || [], layouts: catalog?.layouts, library, refreshArtwork };
 }

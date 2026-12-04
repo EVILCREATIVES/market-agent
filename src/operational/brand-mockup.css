@@ -87,3 +87,7 @@
 .mock-scene--print { background: linear-gradient(#e4e1d9 0 82%, #c9c5ba 82%); }
 .mock-wall { width: 54cqw; margin: 2cqw auto 9cqw; }
 .mock-wall .mock { border: 1.2cqw solid #fafafa; outline: .4cqw solid #1d1d1b; box-shadow: 1.6cqw 3cqw 5cqw rgb(0 0 0 / .28); }
+/* A composition designed by the model fills the piece. The brand's colours and fonts reach it as variables. */
+.mock-design { position: absolute; inset: 0; overflow: hidden; --paper: var(--byb-paper); --ink: var(--byb-ink); --accent: var(--byb-accent); --primary: var(--guide-primary, var(--byb-accent));
+  --display-font: var(--guide-display, inherit); --body-font: var(--guide-body, inherit); background: var(--byb-paper); color: var(--byb-ink); font-family: var(--guide-body, inherit); }
+.mock--web .mock-design { top: 6cqw; }

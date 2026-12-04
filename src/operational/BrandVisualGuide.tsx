@@ -7,7 +7,7 @@ import { apiFetch } from "../auth";
 import type { BrandReference, BrandSystem, PaletteRole } from "./brand-builder-types";
 import type { ProductWorkspace } from "./types";
 import { colorDirection, contrastRatio, figmaReferences, paletteLabels, proposedSpec, publicationPalette, typeSpecimen } from "./brand-publication";
-import type { ArtworkChoices, ArtworkFormat, ArtworkOptions, BrandArtwork, GeneratedArtwork } from "./brand-artwork";
+import type { ArtworkChoices, ArtworkFormat, ArtworkOptions, BrandArtwork, GeneratedArtwork, MockupLayout } from "./brand-artwork";
 import { publicationLogos } from "./brand-publication-logo.mjs";
 import { LOGO_CONCEPTS, PHOTOGRAPHY_INDEX, STORYBOARD_INDEX, illustrationIndex, type ArtworkStyle } from "./brand-study-artwork.mjs";
 
@@ -83,6 +83,29 @@ export function useSpecimenFonts(system: BrandSystem, brand: ProductWorkspace["b
 function About({ what, why, how }: { what: string; why: string; how: string }) {
   return <dl className="byb-about"><div><dt>What it is</dt><dd>{what}</dd></div><div><dt>Why it matters</dt><dd>{why}</dd></div><div><dt>How to use it</dt><dd>{how}</dd></div></dl>;
 }
+
+// Design requests run one at a time, so several mock-ups do not call the model at once.
+let designQueue: Promise<unknown> = Promise.resolve();
+const queued = <T,>(work: () => Promise<T>) => { const next = designQueue.then(work, work); designQueue = next.catch(() => undefined); return next; };
+
+// A small JPEG copy of a picture, to show the model. Empty when the browser may not read the picture.
+async function smallPicture(url: string | undefined, size = 768) {
+  if (!url) return "";
+  try {
+    const picture = new Image();
+    picture.crossOrigin = "anonymous";
+    picture.src = url;
+    await picture.decode();
+    const scale = Math.min(1, size / Math.max(picture.naturalWidth, picture.naturalHeight));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(picture.naturalWidth * scale);
+    canvas.height = Math.round(picture.naturalHeight * scale);
+    canvas.getContext("2d")!.drawImage(picture, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL("image/jpeg", .82);
+  } catch { return ""; }
+}
+
+export type DesignRequest = { frame: string; picture?: string; references?: string[]; screenshot?: string; fresh?: boolean };
 
 type Editing = { onEdit?: SaveEntry; busy?: boolean };
 
@@ -203,13 +226,17 @@ function FigmaReferences({ projectId, sources, hidden, busy, onAdd, onRemove }: 
   </section>;
 }
 
-export default function BrandVisualGuide({ system, workspace, onBrand, artwork, urlFor, generated, generating, artworkStatus, onGenerate, onAdoptLogo, onEdit, hiddenReferences = [], onAddReference, onRemoveReference, answers = [], choices = {}, onChoose, onAddLogo, notify, library = [], onPickPicture }: {
+export default function BrandVisualGuide({ system, workspace, onBrand, artwork, urlFor, generated, generating, artworkStatus, onGenerate, onAdoptLogo, onEdit, hiddenReferences = [], onAddReference, onRemoveReference, answers = [], choices = {}, onChoose, onAddLogo, notify, library = [], onPickPicture, layouts, onDesign, styleReference = "", onStyle }: {
   /** Saves a corrected entry. Left out, the guide is read-only. */
   onEdit?: SaveEntry; hiddenReferences?: string[];
   onAddReference?: (url: string, label: string) => Promise<unknown>; onRemoveReference?: (url: string) => Promise<unknown>;
   /** Which version of each picture the owner chose, and the action that saves a choice. */
   /** Adds a logo version the creative director proposed. */
   onAddLogo?: (suggestion: LogoSuggestion) => Promise<unknown>; notify?: (text: string) => void;
+  /** Mock-ups composed by the model, and the call that designs or revises one. */
+  layouts?: MockupLayout[]; onDesign?: (index: number, request: DesignRequest) => Promise<MockupLayout | null>;
+  /** The look the owner asked for, in words or as references. */
+  styleReference?: string; onStyle?: (value: string) => Promise<unknown>;
   /** Pictures from the content library that can be put into a mock-up. An empty id goes back to the generated picture. */
   library?: BrandReference[]; onPickPicture?: (index: number, referenceId: string) => Promise<unknown>;
   choices?: ArtworkChoices; onChoose?: (index: number, style: ArtworkStyle) => Promise<unknown>;
@@ -273,6 +300,58 @@ export default function BrandVisualGuide({ system, workspace, onBrand, artwork, 
     return { application, index, reference, url: reference && urlFor(reference), dark, logo: dark ? darkLogo : lightLogo };
   });
   const example = studies.find(({ url }) => url) || studies[0];
+  // ---- Mock-ups designed by the model: composed once, then shown back to it twice to correct what it sees.
+  const [designs, setDesigns] = useState<Record<number, MockupLayout>>({});
+  const [designing, setDesigning] = useState<Record<number, string>>({});
+  const asked = useRef(new Set<string>());
+  useEffect(() => { if (layouts) setDesigns((current) => ({ ...Object.fromEntries(layouts.map((layout) => [layout.index, layout])), ...current })); }, [layouts]);
+  const designFor = (index: number) => {
+    const found = designs[index];
+    const application = design?.applications[index];
+    return found && application && found.frame === mockupFrameFor(application.format) && found.headline === application.headline && found.copy === application.copy ? found : undefined;
+  };
+  const requestDesign = (index: number, label: string, details: () => Promise<Omit<DesignRequest, "frame">>) => {
+    const application = design?.applications[index];
+    if (!onDesign || !application) return;
+    setDesigning((current) => ({ ...current, [index]: label }));
+    void queued(async () => {
+      try {
+        const layout = await onDesign(index, { frame: mockupFrameFor(application.format), ...await details() });
+        if (layout) setDesigns((current) => ({ ...current, [index]: layout }));
+      } catch (cause) {
+        notify?.(cause instanceof Error ? cause.message : "This mock-up could not be designed.");
+      } finally {
+        setDesigning((current) => Object.fromEntries(Object.entries(current).filter(([key]) => Number(key) !== index)));
+      }
+    });
+  };
+  const firstDesign = (index: number, fresh = false) => requestDesign(index, "Designing this mock-up…", async () => ({
+    fresh, picture: await smallPicture(studies[index]?.url),
+    references: (await Promise.all((artwork?.references || []).filter(({ source }) => source !== "generated").slice(0, 2).map((reference) => smallPicture(urlFor(reference), 512)))).filter(Boolean),
+  }));
+  const designKeys = studies.map(({ application, index, url }) => `${index}|${application.headline}|${application.copy}|${url ? 1 : 0}|${designFor(index) ? 1 : 0}`).join("\n");
+  useEffect(() => {
+    if (!onDesign || !layouts) return;
+    for (const { application, index, url } of studies) {
+      const key = `${index}|${mockupFrameFor(application.format)}|${application.headline}|${application.copy}`;
+      if (!url || designFor(index) || asked.current.has(key)) continue;
+      asked.current.add(key);
+      firstDesign(index);
+    }
+  }, [designKeys, Boolean(layouts), Boolean(onDesign)]);
+  // Once a design is on screen, it is photographed and sent back for review, up to the final round.
+  const review = (index: number, piece: HTMLElement) => {
+    const current = designFor(index);
+    const key = current && `review|${index}|${current.round}|${current.html.length}`;
+    if (!onDesign || !current || current.final || !key || asked.current.has(key)) return;
+    asked.current.add(key);
+    requestDesign(index, `Reviewing the design (${current.round + 1} of 2)…`, async () => {
+      const { toJpeg } = await import("html-to-image");
+      return { screenshot: await toJpeg(piece, { pixelRatio: Math.min(2, 900 / Math.max(1, piece.clientWidth)), quality: .85, backgroundColor: "#ffffff" }) };
+    });
+  };
+  const [styleDraft, setStyleDraft] = useState(styleReference);
+  useEffect(() => setStyleDraft(styleReference), [styleReference]);
   // The realistic and the illustrated version of one picture, side by side, for the owner to pick.
   const versions = (index: number, offered: ArtworkOptions | undefined) => {
     const styles = (["photo", "illustration"] as const).map((style) => {
@@ -298,6 +377,11 @@ export default function BrandVisualGuide({ system, workspace, onBrand, artwork, 
     <header className="byb-guide-hero">
       <div><h2>{design?.style || "Visual guidelines"}</h2>{design?.rationale ? <Editable path="design.rationale" value={design.rationale} label="Direction" {...{ onSave: onEdit, busy: generating }} /> : <p>{system.theme.direction}</p>}</div>
       {lightLogo && <img className="byb-guide-logo" src={lightLogo.url} alt={lightLogo.name} />}
+      {onStyle && <form className="byb-style-reference" onSubmit={(event) => { event.preventDefault(); void onStyle(styleDraft.trim()); }}>
+        <label htmlFor="byb-style-reference"><strong>Style references</strong> Describe the look, or name what it should learn from: an artist, a movement, an era, a film. Used for the mock-up designs now, and for the whole visual direction the next time the draft is rebuilt.</label>
+        <div><input id="byb-style-reference" value={styleDraft} maxLength={600} onChange={(event) => setStyleDraft(event.target.value)} placeholder="For example: minimal and quiet, or Bauhaus posters, or Leonardo's notebooks" />
+          <button className="byb-outline" disabled={generating || styleDraft.trim() === styleReference}>Save</button></div>
+      </form>}
     </header>
     {artworkStatus && <p className="byb-alert" role="status">{artworkStatus}</p>}
     {design && <nav className="byb-guide-index" aria-label="Visual guideline sections">
@@ -454,8 +538,10 @@ export default function BrandVisualGuide({ system, workspace, onBrand, artwork, 
           const { reference, url, dark, logo } = studies[index];
           return <figure key={application.format}>
             <DownloadableMockup fileName={`${system.name} - ${application.format}`} notify={notify} frame={mockupFrameFor(application.format)} headline={application.headline} copy={application.copy}
-              image={url} alt={reference?.name} logo={logo && trimmed(logo.url)} name={system.name} dark={dark} />
+              image={url} alt={reference?.name} logo={designFor(index) ? lightLogo && trimmed(lightLogo.url) : logo && trimmed(logo.url)} name={system.name} dark={dark}
+              design={designFor(index)?.html} onReady={(piece) => review(index, piece)} />
             <figcaption><strong>{application.format}</strong>
+              {designing[index] ? <small role="status">{designing[index]}</small> : onDesign && url && <button type="button" className="byb-textlink byb-regenerate" disabled={generating} onClick={() => firstDesign(index, true)}><RotateCcw size={12} /> Redesign this mock-up</button>}
               {application.audience && <p><b>Who it is for</b> {application.audience}</p>}
               {application.context && <p><b>Where they see it</b> {application.context}</p>}
               <p><b>The rule it shows</b> {application.rule}</p>

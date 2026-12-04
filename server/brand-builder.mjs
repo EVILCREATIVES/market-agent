@@ -118,6 +118,9 @@ export function ensureBuilderTables(database) {
       `CREATE TABLE IF NOT EXISTS market_agent_brand_methods (
         section TEXT NOT NULL, version INTEGER NOT NULL, data JSONB NOT NULL, updated_by TEXT NOT NULL,
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), PRIMARY KEY (section, version))`,
+      `CREATE TABLE IF NOT EXISTS market_agent_brand_layouts (
+        user_id TEXT NOT NULL, project_id TEXT NOT NULL, slot INTEGER NOT NULL, frame TEXT NOT NULL, signature TEXT NOT NULL,
+        html TEXT NOT NULL, round INTEGER NOT NULL DEFAULT 0, updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), PRIMARY KEY (user_id, project_id, slot))`,
     ]).catch((error) => { schemaByDatabase.delete(database); throw error; });
     schemaByDatabase.set(database, promise);
   }
@@ -566,9 +569,15 @@ export function normalizeBrandSystem(raw, draft, direction, options) {
   return { ...normalizeBrandBible(raw, draft, direction, options), ...normalizeBrandExpression(raw, draft) };
 }
 
+const STYLE_QUESTION = questions.find(({ topic }) => topic === "style")?.question || "How should it look?";
+// The look the owner asked for: a description, or references such as an artist, a movement or an era.
+const styleReference = (data) => clean(data?.styleReference, 600) || clean(array(data?.guide?.answers).findLast?.(({ topic }) => topic === "style")?.answer, 600);
+
 // Everything the owner has told the writer: interview answers, then answers to open decisions.
 function ownerAnswers(data, guide = data.guide) {
-  return [...array(guide?.answers), ...array(data.decisions).map(({ question, answer }) => ({ topic: "decision", question, answer }))];
+  const answers = array(guide?.answers);
+  return [...(data.styleReference ? [...answers.filter(({ topic }) => topic !== "style"), { topic: "style", question: STYLE_QUESTION, answer: data.styleReference }] : answers),
+    ...array(data.decisions).map(({ question, answer }) => ({ topic: "decision", question, answer }))];
 }
 
 // The finished Brand Bible, cut down to what the Semantic Cube and the visual guidelines must agree with.
@@ -590,7 +599,7 @@ function mergeDecisions(foundation, ...groups) {
   return [...new Map(all.map((entry) => [brandContextKey(entry.question), { id: randomUUID(), ...entry }])).values()].slice(0, 6);
 }
 
-async function draftBrandWithModel({ task = "brand.foundation", system, payload, schema, maxTokens, effort = "medium", strict = true }, accessEnv) {
+async function draftBrandWithModel({ task = "brand.foundation", system, payload, schema, maxTokens, effort = "medium", strict = true, images = [] }, accessEnv) {
   const provider = providerFor(accessEnv, task);
   if (!provider) throw fail("Connect a supported reasoning API in Integrations to draft your brand.", 402);
   maxTokens = tokenLimit(accessEnv, task, maxTokens);
@@ -598,7 +607,7 @@ async function draftBrandWithModel({ task = "brand.foundation", system, payload,
     try {
       return (await requestStructuredObject({
         env: accessEnv, provider, model: modelFor(accessEnv, task, provider), name: task.replace(".", "_"),
-        system, prompt: JSON.stringify(payload), schema, maxOutputTokens: maxTokens, signal: AbortSignal.timeout(108_000),
+        system, prompt: JSON.stringify(payload), images, schema, maxOutputTokens: maxTokens, signal: AbortSignal.timeout(108_000),
       })).value;
     } catch (error) {
       if (error.name === "SyntaxError") throw modelError("invalid_output", "The assistant did not return a complete brand draft. Your answers are saved.");
@@ -617,7 +626,10 @@ async function draftBrandWithModel({ task = "brand.foundation", system, payload,
         model: modelFor(accessEnv, task, "anthropic"),
         system: securedInstructions(strict ? system : `${system}\nReturn only a JSON object with this structure: ${JSON.stringify(schema)}`),
         max_tokens: maxTokens,
-        messages: [{ role: "user", content: JSON.stringify(payload) }],
+        messages: [{ role: "user", content: images.length ? [
+          ...images.map((image) => ({ type: "image", source: { type: "base64", media_type: image.slice(5, image.indexOf(";")), data: image.slice(image.indexOf(",") + 1) } })),
+          { type: "text", text: JSON.stringify(payload) },
+        ] : JSON.stringify(payload) }],
         output_config: strict ? { effort, format: { type: "json_schema", schema } } : { effort },
       }),
       signal: AbortSignal.timeout(108_000),
@@ -644,6 +656,97 @@ async function draftBrandWithModel({ task = "brand.foundation", system, payload,
   } catch {
     throw modelError("invalid_output", "The assistant did not return a complete brand draft. Your answers are saved.");
   }
+}
+
+// ---- Designed mock-ups ---------------------------------------------------------------------------
+// Each mock-up in "The brand in use" is composed by the model as HTML and CSS, then shown back to
+// it as a screenshot so it can correct what it sees. The page keeps the result per mock-up.
+const MOCKUP_FRAMES = {
+  post: ["a square social post", "1:1"], ad: ["a wide display ad", "1200:628"], web: ["the top of a web page, inside a browser window", "16:9.4"],
+  slide: ["a presentation slide", "16:9"], print: ["a portrait poster", "297:420"], email: ["the top of an email", "3:4"],
+  phone: ["a phone screen; keep the top 8% clear for the status bar", "9:18.5"],
+};
+const LAYOUT_ROUNDS = 2;
+const layoutSchema = object(strings("html", "rationale"));
+const layoutSignature = (frame, study) => createHash("sha256").update(JSON.stringify([frame, study.format, study.headline, study.copy])).digest("hex");
+const layoutImage = (value) => typeof value === "string" && value.length < 1_600_000 && /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(value) ? value : "";
+// Model-written markup is also sanitised in the browser before it is shown; this removes the obvious.
+const cleanLayout = (html) => String(html || "").slice(0, 30_000).replace(/<script[\s\S]*?<\/script>/gi, "").replace(/<\/?(?:script|iframe|object|embed|link|meta|base|form)\b[^>]*>/gi, "")
+  .replace(/\son\w+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "").replace(/@import[^;]+;/gi, "").replace(/url\s*\((?!\s*['"]?#)[^)]*\)/gi, "none").trim();
+
+const LAYOUT_RULES = `Return html: one <style> element followed by one root <div class="piece">. Nothing else: no <html>, <head>, <body>, scripts, links, external files, url() or @import.
+- The root fills its box exactly: width:100%; height:100%; position:relative; overflow:hidden. The box has the proportions given in the brief.
+- Size everything in cqw (100cqw is the width of the piece), so the piece scales. Use px only for hairlines.
+- Colours: only var(--paper), var(--ink), var(--accent), var(--primary), and color-mix() of them. Fonts: var(--display-font) for headlines, var(--body-font) for the rest.
+- The picture: <img data-slot="picture" alt=""> with no src; the page supplies it. You may use it more than once, crop it with object-fit and object-position, mask it or let type run over it. If the brief says there is no picture, design with type, colour and drawn shapes only.
+- The logo: <img data-slot="logo" alt=""> with no src, exactly once, clearly visible, never stretched, recoloured or covered. The supplied logo is the version made for light backgrounds: set it on the paper colour or another light, calm area, and give it a height and width:auto.
+- Use the exact headline and copy from the brief, every word. You choose the line breaks (<br>), the scale and which words to stress. Never break or hyphenate a word. Every word must be fully visible inside the piece and easy to read against what is behind it.
+- Shapes, rules and patterns may be drawn with elements or inline SVG. No animation.`;
+
+const LAYOUT_DESIGN = `You are the art director designing one finished piece for a brand. Compose it the way an excellent designer would for this exact brand, audience and format: one clear idea, strong hierarchy, real contrast of scale, deliberate use of space, and a composition that could not belong to any other brand. Do not produce the default arrangement of logo on top, picture in the middle and text underneath unless the brand's own rules demand it.
+Follow the brand's written layout and type rules in the brief. When styleReferences is given, the piece must visibly follow it: take its principles of composition, proportion, rhythm and ornament, without copying a specific work. Attached images, when present, are the picture that will fill the picture slot (compose around its subject) followed by reference images that set the taste.
+${LAYOUT_RULES}
+Also return rationale: one sentence on the idea behind the composition.`;
+
+const LAYOUT_REVISE = `You are the art director reviewing your own layout. The attached image is a screenshot of currentHtml exactly as it renders. Judge what you see, not what the code intends. Look for: words cut off, overflowing or overlapping; text that is hard to read over the picture; awkward line breaks; a logo that is lost, tiny or crowded; dead or cramped areas; a weak focal point; a result that looks generic or does not follow styleReferences. Fix every problem you see and push the composition further. If it is already excellent, return it unchanged.
+${LAYOUT_RULES}
+Also return rationale: one sentence on what you changed and why.`;
+
+// headline and copy travel with the layout so the page can tell when the words have since changed.
+const layoutOf = (row, study) => ({ index: Number(row.slot), frame: row.frame, html: row.html, round: Number(row.round), final: Number(row.round) >= LAYOUT_ROUNDS, headline: study.headline, copy: study.copy });
+
+async function savedLayouts(database, userId, projectId, system) {
+  await ensureBuilderTables(database);
+  const { rows } = await database.query("SELECT slot, frame, signature, html, round FROM market_agent_brand_layouts WHERE user_id=$1 AND project_id=$2", [userId, projectId]);
+  // A layout is kept only while the words it was designed for are still the words of the piece.
+  return rows.filter((row) => {
+    const study = system?.design?.applications?.[row.slot];
+    return study && layoutSignature(row.frame, study) === row.signature;
+  }).map((row) => layoutOf(row, system.design.applications[row.slot]));
+}
+
+async function designMockup(account, projectId, body, database, env) {
+  await ensureBuilderTables(database);
+  const saved = await readSavedBrand(database, account.userId, projectId, env);
+  const system = publicationSystem(saved, Number(body.version));
+  const index = Number(body.index);
+  const study = Number.isInteger(index) && system?.design?.applications?.[index];
+  const frame = Object.hasOwn(MOCKUP_FRAMES, body.frame) ? body.frame : "";
+  if (!study || !frame) throw fail("Choose a mock-up from the saved brand.");
+  const signature = layoutSignature(frame, study);
+  const { rows: [row] } = await database.query("SELECT slot, frame, signature, html, round FROM market_agent_brand_layouts WHERE user_id=$1 AND project_id=$2 AND slot=$3", [account.userId, projectId, index]);
+  const current = row?.signature === signature ? row : null;
+  const fresh = body.fresh === true;
+  const screenshot = layoutImage(body.screenshot);
+  if (current && !fresh && (!screenshot || current.round >= LAYOUT_ROUNDS)) return { layout: layoutOf(current, study) };
+  if (!current && !fresh && !behaviorEnabled(env, "brand.automaticArtwork")) return { layout: null };
+  const accessEnv = await loadUserApiEnv(account.userId, env, { brandBuilder: true });
+  if (!providerFor(accessEnv, "brand.guidelines")) throw fail("Connect a reasoning API in Integrations to design mock-ups.", 402);
+  const revising = Boolean(current && screenshot && !fresh);
+  const picture = layoutImage(body.picture);
+  const design = system.design;
+  const brief = {
+    brand: system.name, idea: system.idea, piece: study.format, shownAs: MOCKUP_FRAMES[frame][0], proportions: MOCKUP_FRAMES[frame][1],
+    audience: study.audience, whereTheySeeIt: study.context, headline: study.headline, copy: study.copy, ruleThisPieceShows: study.rule,
+    styleReferences: styleReference(saved) || undefined, visualStyle: design.style, direction: design.rationale, composition: design.composition,
+    typography: design.typography, palette: design.palette, colours: { paper: system.theme?.paper, ink: system.theme?.ink, accent: system.theme?.accent },
+    picture: picture ? study.scene || "attached" : "none",
+  };
+  const result = await draftBrandWithModel({
+    task: "brand.guidelines", system: revising ? LAYOUT_REVISE : LAYOUT_DESIGN, payload: revising ? { brief, currentHtml: current.html } : brief,
+    schema: layoutSchema, maxTokens: 8000, effort: "medium",
+    images: revising ? [screenshot] : [picture, ...array(body.references).map(layoutImage).slice(0, 2)].filter(Boolean),
+  }, accessEnv);
+  const html = cleanLayout(result.html);
+  if (!/<div/i.test(html)) throw fail("The mock-up design came back empty. Try again.");
+  const round = revising ? Number(current.round) + 1 : 0;
+  const { rows: [stored] } = await database.query(
+    `INSERT INTO market_agent_brand_layouts (user_id, project_id, slot, frame, signature, html, round) VALUES ($1,$2,$3,$4,$5,$6,$7)
+      ON CONFLICT (user_id, project_id, slot) DO UPDATE SET frame=EXCLUDED.frame, signature=EXCLUDED.signature, html=EXCLUDED.html, round=EXCLUDED.round, updated_at=NOW()
+      RETURNING slot, frame, signature, html, round`,
+    [account.userId, projectId, index, frame, signature, html, round],
+  );
+  return { layout: layoutOf(stored, study), rationale: clean(result.rationale, 400) };
 }
 
 async function reason(action, account, workspace, data, body, database, env) {
@@ -985,7 +1088,11 @@ export async function brandBuilderRequest(account, projectId, body = {}, env = p
     ]);
     const system = publicationSystem(saved, Number(body.version));
     const jobs = system ? await savedArtwork(account.userId, projectId, system, env) : [];
-    return { candidates: brandArtworkCandidates(workspace, assets), suppliedLogo: libraryBrandLogo(workspace, assets), generated: jobs.map(({ index, format, job }) => ({ index, format, job })) };
+    return { candidates: brandArtworkCandidates(workspace, assets), suppliedLogo: libraryBrandLogo(workspace, assets), generated: jobs.map(({ index, format, job }) => ({ index, format, job })),
+      layouts: await savedLayouts(database, account.userId, projectId, system) };
+  }
+  if (action === "design-mockup") {
+    return designMockup(account, projectId, body, database, env);
   }
   await ensureBuilderTables(database);
   const { rows } = await database.query("SELECT revision, data FROM market_agent_brand_builds WHERE user_id = $1 AND project_id = $2", [account.userId, projectId]);
@@ -1107,6 +1214,9 @@ export async function brandBuilderRequest(account, projectId, body = {}, env = p
       study.referenceId = id;
     } else study.referenceId = "none";
     draft.dirty = true;
+  } else if (action === "set-style") {
+    // The look the owner wants, in words or as references. Used by the next draft, the pictures and the mock-up designs.
+    data.styleReference = clean(body.value, 600);
   } else if (action === "choose-artwork") {
     // The owner picks the realistic or the illustrated version of one picture.
     const index = Number(body.index);

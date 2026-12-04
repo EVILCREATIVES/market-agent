@@ -6,5 +6,6 @@
   { "topic": "origin", "question": "What made you start this?" },
   { "topic": "refusal", "question": "What would you refuse to do, even if it helped growth?" },
   { "topic": "boundary", "question": "What should it never be mistaken for?" },
-  { "topic": "example", "question": "What's one small detail you care about getting right?" }
+  { "topic": "example", "question": "What's one small detail you care about getting right?" },
+  { "topic": "style", "question": "How should it look? Describe the style in your own words, or name references you admire: an artist, a movement, an era, a film, a brand." }
 ]

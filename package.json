@@ -26,6 +26,7 @@
     "@vercel/functions": "^3.10.6",
     "@vercel/queue": "^0.11.0",
     "ai": "^7.0.163",
+    "dompurify": "^3.5.1",
     "fflate": "^0.8.3",
     "fzstd": "^0.1.1",
     "html-to-image": "^1.11.13",

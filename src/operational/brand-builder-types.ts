@@ -218,7 +218,7 @@ export interface BrandBuilderData {
   /** The owner's answers to open decisions. */
   decisions?: { question: string; answer: string; at: string }[];
   /** Links of Figma references removed from the guidelines. */
-  hiddenReferences?: string[];
+  styleReference?: string; hiddenReferences?: string[];
   guide?: {
     flow?: "interview" | "revision";
     status: "question" | "ready" | "building" | "done";

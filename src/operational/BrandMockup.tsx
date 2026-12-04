@@ -1,4 +1,5 @@
-import { useRef, type CSSProperties } from "react";
+import { useEffect, useRef, type CSSProperties } from "react";
+import DOMPurify from "dompurify";
 import { Download } from "lucide-react";
 import "./brand-mockup.css";
 
@@ -30,13 +31,48 @@ export function mockupFrameFor(format: string): MockupFrame {
 // Long headlines are set smaller so no word is ever broken across lines.
 const headlineSize = (text: string) => text.length > 60 ? "s" : text.length > 32 ? "m" : "l";
 
+// A layout written by the model is untrusted: scripts, links, forms and every address it wrote are
+// removed, and it is drawn inside a shadow root so its styles cannot reach the page (or the reverse).
+const safeLayout = (html: string) => DOMPurify.sanitize(html.replace(/@import[^;]+;/gi, "").replace(/url\s*\((?!\s*['"]?#)[^)]*\)/gi, "none"), {
+  FORCE_BODY: true, ADD_TAGS: ["style"], ALLOW_DATA_ATTR: true,
+  FORBID_TAGS: ["a", "form", "input", "button", "textarea", "select", "iframe", "video", "audio", "link", "meta", "base", "script", "object", "embed"],
+  FORBID_ATTR: ["src", "srcset", "href", "xlink:href", "action", "formaction", "poster"],
+});
+
+function DesignedPiece({ html, image, logo, onReady }: { html: string; image?: string; logo?: string; onReady?: (piece: HTMLElement) => void }) {
+  const host = useRef<HTMLDivElement>(null);
+  const ready = useRef(onReady);
+  ready.current = onReady;
+  useEffect(() => {
+    const node = host.current;
+    if (!node) return;
+    const root = node.shadowRoot || node.attachShadow({ mode: "open" });
+    root.innerHTML = `<style>:host{display:block}.piece{width:100%;height:100%;position:relative;overflow:hidden}img{display:block;max-width:none}*{box-sizing:border-box;overflow-wrap:normal;hyphens:none}</style>${safeLayout(html)}`;
+    const pictures = [...root.querySelectorAll("img")].filter((picture) => {
+      const source = picture.dataset.slot === "picture" ? image : picture.dataset.slot === "logo" ? logo : "";
+      if (!source) { picture.remove(); return false; }
+      picture.referrerPolicy = "no-referrer";
+      picture.src = source;
+      return true;
+    });
+    let active = true;
+    void Promise.all([document.fonts.ready, ...pictures.map((picture) => picture.decode().catch(() => undefined))])
+      .then(() => new Promise((done) => setTimeout(done, 150)))
+      .then(() => { if (active && node.parentElement) ready.current?.(node.parentElement); });
+    return () => { active = false; };
+  }, [html, image, logo]);
+  return <div ref={host} className="mock-design" />;
+}
+
 /**
  * One finished piece in the brand's layout: logo, headline, copy and picture arranged for a real
  * format. `grid` draws the layout columns over it; `playing` brings its parts in one after another.
  */
-export function Mockup({ frame, headline, copy, image, alt, logo, name, dark, grid = 0, playing, action = "Start" }: {
+export function Mockup({ frame, headline, copy, image, alt, logo, name, dark, grid = 0, playing, action = "Start", design, onReady }: {
   frame: MockupFrame; headline: string; copy: string; image?: string; alt?: string; logo?: string; name: string;
   dark?: boolean; grid?: number; playing?: boolean; action?: string;
+  /** A composition designed for this piece; without one the standard arrangement is used. */
+  design?: string; onReady?: (piece: HTMLElement) => void;
 }) {
   const mark = logo ? <img className="mock-logo" src={logo} alt={name} /> : <span className="mock-logo mock-logo--text">{name}</span>;
   const picture = <div className="mock-picture">{image ? <><img className="mock-picture-glow" src={image} alt="" aria-hidden="true" /><img src={image} alt={alt || ""} referrerPolicy="no-referrer" /></>
@@ -46,11 +82,11 @@ export function Mockup({ frame, headline, copy, image, alt, logo, name, dark, gr
   return <div className={`mock mock--${frame}${dark ? " mock--dark" : ""}${playing ? " mock--playing" : ""}`} style={{ "--mock-columns": grid || 12 } as CSSProperties}>
     {frame === "web" && <div className="mock-chrome" aria-hidden="true"><i /><i /><i /><span /></div>}
     {frame === "phone" && <div className="mock-notch" aria-hidden="true" />}
-    <div className="mock-canvas">
+    {design ? <DesignedPiece html={design} image={image} logo={logo} onReady={onReady} /> : <div className="mock-canvas">
       {grid > 0 && <div className="mock-grid" aria-hidden="true">{Array.from({ length: grid }, (_, index) => <span key={index} />)}</div>}
       <div className="mock-mark">{mark}{frame === "web" && <span className="mock-nav" aria-hidden="true"><i /><i /><i /></span>}</div>
       {picture}{words}
-    </div>
+    </div>}
   </div>;
 }
 
