@@ -675,7 +675,7 @@ async function reason(action, account, workspace, data, body, database, env) {
         corrections: data.draft.corrections,
         methods: methods.filter(({ section }) => ["reality", "purpose", "character", "idea", "boundaries", "narrative", "visual", "art"].includes(section)),
       },
-      schema: guidedDraftSchema, maxTokens: 5400,
+      schema: guidedDraftSchema, maxTokens: 6600,
     }, accessEnv, feedback, (value) => [
       { section: "purpose", text: `${value.foundation?.origin} ${value.foundation?.belief} ${value.foundation?.commitment}` },
       { section: "character", text: value.foundation?.character },
@@ -720,7 +720,7 @@ async function reason(action, account, workspace, data, body, database, env) {
     task: "brand.guidelines",
     system: assembleSystemPrompt(accessEnv, "studio.composeGuidelines"),
     payload: { project, creatorAnswers: payload.creatorAnswers, foundation: draft.foundation, direction: chosenDirection, materials, theme: designTheme, note, bible: bible || null },
-    schema: visualSchema, maxTokens: 3000, effort: "low",
+    schema: visualSchema, maxTokens: 6000, effort: "low",
   }, accessEnv, feedback, (value) => [
     { section: "visual", text: `${value.style} ${value.rationale}` },
     { section: "art", text: Object.values(value.photography || {}).join(" ") },
@@ -752,7 +752,7 @@ async function reason(action, account, workspace, data, body, database, env) {
     const bible = await draftWithFeedback({
       task: "brand.bible",
       system: assembleSystemPrompt(accessEnv, "studio.composeBible"),
-      payload: { ...payload, materials }, schema: bibleSchema, maxTokens: 6500, effort: "low",
+      payload: { ...payload, materials }, schema: bibleSchema, maxTokens: 8500, effort: "low",
     }, accessEnv, feedback, chapterLines, (value) => normalizeBrandBible(value, draftForValidation, chosenDirection, { publication: true, env: accessEnv }));
     const agreed = bibleBrief(bible, draft.vocabulary);
     const [expression, design] = await Promise.all([
@@ -772,7 +772,7 @@ async function reason(action, account, workspace, data, body, database, env) {
       draftWithFeedback({
         task: "brand.revision",
         system: assembleSystemPrompt(accessEnv, "studio.composeRevision"),
-        payload, schema: systemSchema, maxTokens: 11_200,
+        payload, schema: systemSchema, maxTokens: 13_000,
       }, accessEnv, feedback, (value) => [...chapterLines(value), ...expressionLines(value)],
         (value) => normalizeBrandSystem(value, draftForValidation, chosenDirection, { checkManifesto: !editedSection || editedSection.id === "purpose", env: accessEnv })),
       visualEdit ? prepareDesign() : draft.system?.design,
