@@ -1,6 +1,7 @@
 import { useEffect, useId, useState, type FormEvent } from "react";
 import { ArrowLeft, ArrowRight, Check, CircleAlert, History, LoaderCircle, LockKeyhole, RotateCcw, ShieldCheck, Zap } from "lucide-react";
 import { apiFetch } from "./auth";
+import AdminInsights from "./AdminInsights";
 import BrandLogo from "./BrandLogo";
 import sections from "./operational/brand-builder-sections.json";
 import type { BrandMethod } from "./operational/brand-builder-types";
@@ -21,7 +22,7 @@ type Configuration = {
   revision: number; settings: Settings; history: Revision[]; methods: BrandMethod[];
   catalog: { prompts: PromptEntry[]; models: ModelEntry[]; behaviors: BehaviorEntry[]; accessMode: string };
 };
-const tabs = [{ id: "models", label: "Models" }, ...adminWorkflows, { id: "history", label: "History" }];
+const tabs = [{ id: "models", label: "Models" }, ...adminWorkflows, { id: "history", label: "History" }, { id: "people", label: "Users & activity" }];
 // Fast, lower-cost tiers. The overview flags them so a quality-critical route is never on one by accident.
 const fastTier = /flash|flare|lite|mini|luna|haiku/i;
 const modelNotes: Record<string, string> = {
@@ -200,6 +201,7 @@ export default function AdminPage() {
             setMethodEdits((current) => changed(current, method.section));
             setMessage("Chapter guidance published for future Brand Bible drafts.");
           })} />}
+        {tab === "people" && <AdminInsights fetcher={adminFetch} onError={showError} />}
         {tab === "history" && <section className="ma-admin-card ma-admin-history">
           <h2><History size={20} /> Configuration history</h2>
           <p>Restoring a revision republishes its prompts, routing, and automatic rules. Chapter guidance keeps its own version per chapter.</p>

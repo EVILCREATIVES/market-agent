@@ -1,4 +1,5 @@
 import { adminRequest } from "./admin.mjs";
+import { recordVisit } from "./admin-insights.mjs";
 import http from "node:http";
 import { Readable } from "node:stream";
 import { handleUpload } from "@vercel/blob/client";
@@ -45,6 +46,11 @@ async function readJson(req) {
 
 const server = http.createServer(async (req, res) => {
   const requestUrl = new URL(req.url || "/", `http://localhost:${port}`);
+  if (requestUrl.pathname === "/api/visit" && req.method === "POST") {
+    try { await recordVisit(req, await readJson(req)); } catch (error) { console.warn("[visit] Could not record a visit:", error?.message || error); }
+    res.writeHead(204);
+    return res.end();
+  }
   if (requestUrl.pathname === "/api/admin") {
     try {
       req.query = Object.fromEntries(requestUrl.searchParams);

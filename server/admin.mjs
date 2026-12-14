@@ -6,6 +6,7 @@ import { getPool } from "./db.mjs";
 import { describeAiSettings, normalizeAiSettings, readAiSettings, saveAiSettings, settingsError } from "./ai-settings.mjs";
 import { ensureBuilderTables, readMethods, saveMethod } from "./brand-builder.mjs";
 import { previewCreativePrompt } from "./admin-prompt-preview.mjs";
+import { adminInsights } from "./admin-insights.mjs";
 import { createModelVerifier, listProviderModels, verifyModelChanges } from "./model-verification.mjs";
 import { loadUserApiEnv } from "./user-api-credentials.mjs";
 
@@ -112,6 +113,7 @@ export async function adminRequest(req, body, env = process.env) {
   if (body?.action === "verify-model") {
     return { body: await createModelVerifier(account.userId, env)(body) };
   }
+  if (body?.action === "insights") return { body: await adminInsights(database, body) };
   if (body?.action === "list-models") return { body: { models: await listProviderModels(account.userId, env) } };
   if (body?.action === "preview-system") {
     if (typeof body.id !== "string" || !canAssembleSystemPrompt(body.id)) throw settingsError(400, "Choose a system prompt.");

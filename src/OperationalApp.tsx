@@ -69,6 +69,7 @@ import {
 } from "simple-icons";
 import { createDefaultSchedule, createEmptyProject, loadState, mergeCloudState, mergeSectorExpertise, saveState } from "./operational/storage";
 import { safeLocal, safeSession } from "./operational/safe-storage";
+import { linkVisitToAccount } from "./visit-tracker";
 import { prepareFileForUpload, prepareLogo, prepareMaterial, type PreparedMaterial } from "./operational/materials";
 import { upload } from "@vercel/blob/client";
 import { apiFetch, getAccessToken } from "./auth";
@@ -249,6 +250,8 @@ export default function OperationalApp({ userId, userEmail, onSignOut }: { userI
     const frame = window.requestAnimationFrame(() => document.querySelectorAll<HTMLTextAreaElement>(".op-page textarea").forEach(resizeLongFormTextarea));
     return () => window.cancelAnimationFrame(frame);
   }, [page, selectedRunId, state]);
+
+  useEffect(() => { linkVisitToAccount(); }, [userId]);
 
   useEffect(() => {
     safeLocal.setItem(`market-agent:last-page:${userId}`, page);
