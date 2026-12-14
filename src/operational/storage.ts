@@ -69,8 +69,19 @@ export function loadState(userId: string): AppState {
   }
 }
 
-export function saveState(state: AppState, userId: string) {
-  window.localStorage.setItem(storageKey(userId), JSON.stringify(state));
+// The cloud copy is the source of truth; this browser copy is only a best-effort
+// cache. A large workspace can exceed the browser's storage quota (about 5 MB),
+// which must never block opening or saving the workspace.
+export function saveState(state: AppState, userId: string): boolean {
+  const key = storageKey(userId);
+  try {
+    window.localStorage.setItem(key, JSON.stringify(state));
+    return true;
+  } catch {
+    // Drop the previous copy so an outdated cache is never mistaken for current work.
+    try { window.localStorage.removeItem(key); } catch { /* Browser storage may be unavailable. */ }
+    return false;
+  }
 }
 
 export function mergeCloudState(local: AppState, remote: AppState): AppState {

@@ -68,6 +68,7 @@ import {
   siYoutube,
 } from "simple-icons";
 import { createDefaultSchedule, createEmptyProject, loadState, mergeCloudState, mergeSectorExpertise, saveState } from "./operational/storage";
+import { safeLocal, safeSession } from "./operational/safe-storage";
 import { prepareFileForUpload, prepareLogo, prepareMaterial, type PreparedMaterial } from "./operational/materials";
 import { upload } from "@vercel/blob/client";
 import { apiFetch, getAccessToken } from "./auth";
@@ -221,7 +222,7 @@ export default function OperationalApp({ userId, userEmail, onSignOut }: { userI
   const [state, setState] = useState<AppState>(() => loadState(userId));
   const [page, setPage] = useState<Page>(() => {
     if (typeof window === "undefined") return "brain";
-    const saved = window.localStorage.getItem(`market-agent:last-page:${userId}`) as Page | null;
+    const saved = safeLocal.getItem(`market-agent:last-page:${userId}`) as Page | null;
     return saved && nav.some((item) => item.id === saved) ? saved : "brain";
   });
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -250,7 +251,7 @@ export default function OperationalApp({ userId, userEmail, onSignOut }: { userI
   }, [page, selectedRunId, state]);
 
   useEffect(() => {
-    window.localStorage.setItem(`market-agent:last-page:${userId}`, page);
+    safeLocal.setItem(`market-agent:last-page:${userId}`, page);
   }, [page, userId]);
 
   const refreshConnections = async (projectId = state.activeProjectId) => {
@@ -367,7 +368,7 @@ export default function OperationalApp({ userId, userEmail, onSignOut }: { userI
 
   useEffect(() => {
     if (!cloudReady || !apiCredentialsChecked || !billing.checked || apiCredentials.ready || billing.active) return;
-    const remembered = window.localStorage.getItem(`market-agent-access-choice:${userId}`);
+    const remembered = safeLocal.getItem(`market-agent-access-choice:${userId}`);
     if (!billing.trial.active || !remembered) setAccessChoiceOpen(true);
   }, [cloudReady, apiCredentialsChecked, apiCredentials.ready, billing.checked, billing.active, billing.trial.active, userId]);
 
@@ -405,14 +406,14 @@ export default function OperationalApp({ userId, userEmail, onSignOut }: { userI
   useEffect(() => {
     if (!cloudReady || page !== "integrations") return;
     const key = `market-agent-connection-chat-v2:${activeProject.id}`;
-    if (window.localStorage.getItem(key)) return;
+    if (safeLocal.getItem(key)) return;
     const timer = window.setTimeout(() => setProjectChatOpen(true), 240);
     return () => window.clearTimeout(timer);
   }, [activeProject.id, cloudReady, page]);
 
   const guideConnections = () => {
     const key = `market-agent-connection-chat-v2:${activeProject.id}`;
-    window.localStorage.setItem(key, "guided");
+    safeLocal.setItem(key, "guided");
     if (connectionGuide.targetId) {
       setConnectionGuideTarget({ id: connectionGuide.targetId, requestId: Date.now() });
       setProjectChatOpen(false);
@@ -420,7 +421,7 @@ export default function OperationalApp({ userId, userEmail, onSignOut }: { userI
   };
 
   const deferConnectionGuide = () => {
-    window.localStorage.setItem(`market-agent-connection-chat-v2:${activeProject.id}`, "later");
+    safeLocal.setItem(`market-agent-connection-chat-v2:${activeProject.id}`, "later");
     setProjectChatOpen(false);
   };
 
@@ -555,7 +556,7 @@ export default function OperationalApp({ userId, userEmail, onSignOut }: { userI
     navigate("brain");
   };
   const rememberAccessChoice = (choice: "trial" | "byok" | "managed") => {
-    window.localStorage.setItem(`market-agent-access-choice:${userId}`, choice);
+    safeLocal.setItem(`market-agent-access-choice:${userId}`, choice);
     setAccessChoiceOpen(false);
   };
   const startManagedSubscription = async () => {
@@ -626,7 +627,7 @@ export default function OperationalApp({ userId, userEmail, onSignOut }: { userI
             {page === "issues" && <IssuesCenter workspace={activeProject} onSave={updateWorkspace} onOpenBrand={() => openBrand("sources-assets")} notify={notify} />}
             {page === "research" && <ResearchWorkspace key={activeProject.id} workspace={activeProject} runs={projectRuns.filter((run) => Boolean(run.strategyPlan?.territories?.length) || ["research", "audience"].includes(run.action))} positionFocus={positionFocus?.projectId === activeProject.id ? positionFocus.position : null} onClearFocus={() => setPositionFocus(null)} onRun={addRun} onOpen={setSelectedRunId} notify={notify} />}
             {page === "campaigns" && <CampaignWorkspace workspace={activeProject} runs={campaignRuns} connections={connections} onSaveWorkspace={updateWorkspace} onOpen={setSelectedRunId} onStart={() => navigate("research")} onConnect={() => navigate("integrations")} onGrowth={() => navigate("analytics")} notify={notify} />}
-            {page === "calendar" && <CalendarWorkspace workspace={activeProject} runs={campaignRuns} onOpen={setSelectedRunId} onOpenNewsletter={() => { window.sessionStorage.setItem(`market-agent:campaign-section:${activeProject.id}`, "newsletter"); navigate("campaigns"); }} />}
+            {page === "calendar" && <CalendarWorkspace workspace={activeProject} runs={campaignRuns} onOpen={setSelectedRunId} onOpenNewsletter={() => { safeSession.setItem(`market-agent:campaign-section:${activeProject.id}`, "newsletter"); navigate("campaigns"); }} />}
             {page === "content" && <ContentLibrary userId={userId} workspace={activeProject} runs={projectRuns.filter((run) => run.action === "social")} mediaConfigured={apiCredentials.mediaReady} videoConfigured={apiCredentials.videoReady} onSave={updateWorkspace} onIssuesFound={addProactiveIssues} onOpen={setSelectedRunId} onStart={() => navigate("research")} notify={notify} />}
             {page === "costs" && <CostsPage key={activeProject.id} workspace={activeProject} notify={notify} />}
             {page === "analytics" && <AnalyticsDashboard workspace={activeProject} runs={projectRuns} connections={connections} onSave={updateWorkspace} onConnect={() => navigate("integrations")} />}
@@ -788,9 +789,9 @@ function ProjectChat({ userId, workspace, currentPage, activeRunId, activeCampai
       routedWorkspace = { ...routedWorkspace, chatMessages: nextHistory, updatedAt: new Date().toISOString() };
       onSave(routedWorkspace);
       const routedContext = routingNotes.length ? `${content}\n\nATTACHMENT ROUTING ALREADY COMPLETED\n${routingNotes.map((note) => `- ${note}`).join("\n")}\nAcknowledge these completed placements clearly. Do not ask the user to upload or move the files again. A contact list belongs to Campaigns, never Brand or Content Library. Do not claim that no contacts were processed when a staged count is supplied.` : content;
-      const campaignSection = window.sessionStorage.getItem(`market-agent:campaign-current-section:${workspace.id}`) || "overview";
-      const campaignEmailMode = window.sessionStorage.getItem(`market-agent:campaign-email-mode:${workspace.id}`) || "newsletter";
-      const selectedNewsletterId = campaignSection === "newsletter" ? window.sessionStorage.getItem(`market-agent:campaign-selected-newsletter:${workspace.id}`) || "" : "";
+      const campaignSection = safeSession.getItem(`market-agent:campaign-current-section:${workspace.id}`) || "overview";
+      const campaignEmailMode = safeSession.getItem(`market-agent:campaign-email-mode:${workspace.id}`) || "newsletter";
+      const selectedNewsletterId = campaignSection === "newsletter" ? safeSession.getItem(`market-agent:campaign-selected-newsletter:${workspace.id}`) || "" : "";
       const response = await apiFetch("/api/chat", { method: "POST", body: JSON.stringify({ projectId: workspace.id, activeRunId, activeCampaignRunId, workspace: routedWorkspace, history: nextHistory, message: routedContext, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, uiContext: { page: currentPage, campaignSection, campaignEmailMode, selectedRunId: activeRunId, selectedNewsletterId }, intent: isTypographyInspectionInstruction(content) ? "inspect-typography" : isBrandSourceRefreshInstruction(content) ? "refresh-brand" : undefined, useWeb: true }) });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "The project assistant could not reply.");
@@ -3502,17 +3503,17 @@ function CampaignWorkspace({ workspace, runs, connections, onSaveWorkspace, onOp
   const campaignGoal = inferProjectGrowthPlan(workspace);
   const mailchimp = connections.mailchimp;
   const [section, setSection] = useState<CampaignWorkspaceSection>(() => {
-    const saved = window.sessionStorage.getItem(`market-agent:campaign-current-section:${projectId}`) as CampaignWorkspaceSection | null;
+    const saved = safeSession.getItem(`market-agent:campaign-current-section:${projectId}`) as CampaignWorkspaceSection | null;
     return saved && ["overview", "newsletter", "linkedin", "instagram", "tiktok", "youtube", "x", "discord", "reddit"].includes(saved) ? saved : "overview";
   });
-  const [emailMode, setEmailMode] = useState<"newsletter" | "invitation">(() => window.sessionStorage.getItem(`market-agent:campaign-email-mode:${projectId}`) === "invitation" ? "invitation" : "newsletter");
+  const [emailMode, setEmailMode] = useState<"newsletter" | "invitation">(() => safeSession.getItem(`market-agent:campaign-email-mode:${projectId}`) === "invitation" ? "invitation" : "newsletter");
   const [deliveryJobs, setDeliveryJobs] = useState<DeliveryJob[]>([]);
   const [dashboard, setDashboard] = useState<NewsletterDashboard | null>(null);
   const [loading, setLoading] = useState(false);
   const [working, setWorking] = useState("");
   const [direction, setDirection] = useState("");
   const [optinFeedback, setOptinFeedback] = useState("");
-  const [selectedId, setSelectedId] = useState(() => window.sessionStorage.getItem(`market-agent:campaign-selected-newsletter:${projectId}`) || "");
+  const [selectedId, setSelectedId] = useState(() => safeSession.getItem(`market-agent:campaign-selected-newsletter:${projectId}`) || "");
   const [scheduleTime, setScheduleTime] = useState(() => nextQuarterLocal());
   const [subscriberOpen, setSubscriberOpen] = useState(false);
   const [subscriber, setSubscriber] = useState({ email: "", firstName: "", lastName: "", consentConfirmed: false });
@@ -3545,13 +3546,13 @@ function CampaignWorkspace({ workspace, runs, connections, onSaveWorkspace, onOp
   useEffect(() => {
     setDashboard(null);
     setSelectedId("");
-    const requestedSection = window.sessionStorage.getItem(`market-agent:campaign-section:${projectId}`) as CampaignWorkspaceSection | null;
-    const rememberedSection = window.sessionStorage.getItem(`market-agent:campaign-current-section:${projectId}`) as CampaignWorkspaceSection | null;
+    const requestedSection = safeSession.getItem(`market-agent:campaign-section:${projectId}`) as CampaignWorkspaceSection | null;
+    const rememberedSection = safeSession.getItem(`market-agent:campaign-current-section:${projectId}`) as CampaignWorkspaceSection | null;
     const nextSection = requestedSection || rememberedSection;
-    window.sessionStorage.removeItem(`market-agent:campaign-section:${projectId}`);
+    safeSession.removeItem(`market-agent:campaign-section:${projectId}`);
     setSection(nextSection && ["overview", "newsletter", "linkedin", "instagram", "tiktok", "youtube", "x", "discord", "reddit"].includes(nextSection) ? nextSection : "overview");
-    setEmailMode(window.sessionStorage.getItem(`market-agent:campaign-email-mode:${projectId}`) === "invitation" ? "invitation" : "newsletter");
-    setSelectedId(window.sessionStorage.getItem(`market-agent:campaign-selected-newsletter:${projectId}`) || "");
+    setEmailMode(safeSession.getItem(`market-agent:campaign-email-mode:${projectId}`) === "invitation" ? "invitation" : "newsletter");
+    setSelectedId(safeSession.getItem(`market-agent:campaign-selected-newsletter:${projectId}`) || "");
     setContactDetails({});
     setSubscriberDetails(null);
     setOptinFeedback("");
@@ -3573,16 +3574,16 @@ function CampaignWorkspace({ workspace, runs, connections, onSaveWorkspace, onOp
   }, [projectId, mailchimp.canManage]);
 
   useEffect(() => {
-    window.sessionStorage.setItem(`market-agent:campaign-current-section:${projectId}`, section);
+    safeSession.setItem(`market-agent:campaign-current-section:${projectId}`, section);
   }, [projectId, section]);
 
   useEffect(() => {
-    window.sessionStorage.setItem(`market-agent:campaign-email-mode:${projectId}`, emailMode);
+    safeSession.setItem(`market-agent:campaign-email-mode:${projectId}`, emailMode);
   }, [projectId, emailMode]);
 
   useEffect(() => {
-    if (selectedId) window.sessionStorage.setItem(`market-agent:campaign-selected-newsletter:${projectId}`, selectedId);
-    else window.sessionStorage.removeItem(`market-agent:campaign-selected-newsletter:${projectId}`);
+    if (selectedId) safeSession.setItem(`market-agent:campaign-selected-newsletter:${projectId}`, selectedId);
+    else safeSession.removeItem(`market-agent:campaign-selected-newsletter:${projectId}`);
   }, [projectId, selectedId]);
 
   const createDraft = async () => {
